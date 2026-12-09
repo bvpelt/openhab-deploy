@@ -1,0 +1,13 @@
+services:
+  homeassistant:
+    container_name: homeassistant
+    image: ghcr.io/home-assistant/home-assistant:stable
+    volumes:
+      - /home/bvpelt/Develop/openhab-deploy/homeassistant/config:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+    restart: unless-stopped
+    privileged: true
+    network_mode: host   # nodig voor Bluetooth (Casambi) en UPnP; poort 8123 zit hiermee rechtstreeks op de host
+    environment:
+      - TZ="Europe/Amsterdam"
