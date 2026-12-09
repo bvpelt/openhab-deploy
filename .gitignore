@@ -1,3 +1,4 @@
-config
-config-home
-config-kerk
+homeassistant/config
+homeassistant/config-home
+homeassistant/config-kerk
+homeassistant/.active_deployment
