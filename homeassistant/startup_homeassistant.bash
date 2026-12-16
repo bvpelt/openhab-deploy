@@ -2,10 +2,12 @@
 
 COMPONENT="Home Assistant"
 STATE_FILE="./.active_deployment"
+SYNC_ROOT="./config"
+DIRS="homeassistant mosquitto/data zigbee2mqtt node-red esphome"
 
 # ---------- 1. Deployment bepalen ----------
 if [ -z "$1" ]; then
-    read -p "Enter deployment environment (home/church): " DEPLOYMENT
+    read -p "Enter deployment environment (home/kerk): " DEPLOYMENT
     [ -z "$DEPLOYMENT" ] && DEPLOYMENT="home"
 else
     DEPLOYMENT="$1"
@@ -13,9 +15,8 @@ fi
 DEPLOYMENT="${DEPLOYMENT,,}"
 
 case "$DEPLOYMENT" in
-    home|thuis) DEPLOYMENT="home" ;;
-    church|kerk) DEPLOYMENT="church" ;;
-    *) echo "Unknown deployment: $DEPLOYMENT (use home|church)"; exit 1 ;;
+    home|kerk) ;;
+    *) echo "Unknown deployment: $DEPLOYMENT (use home|kerk)"; exit 1 ;;
 esac
 
 # ---------- 2. Action bepalen ----------
@@ -29,35 +30,101 @@ ACTION="${ACTION,,}"
 
 case "$ACTION" in
     start|stop|status) ;;
-    *) echo "Usage: $0 {home|church} {start|stop|status}"; exit 1 ;;
+    *) echo "Usage: $0 {home|kerk} {start|stop|status}"; exit 1 ;;
 esac
 
 COMPOSE_CMD="docker compose --env-file ./env-$DEPLOYMENT.env -f ./docker-compose.yml"
 
-# ---------- 3. Safeguard: actieve config veiligstellen ----------
-save_active_config() {
-    # Alleen als er een known deployment actief is EN ./config bestaat
-    if [ -f "$STATE_FILE" ] && [ -d "./config" ]; then
-        PREV=$(cat "$STATE_FILE")
-        echo "💾 Safeguard: saving current config to ./config-$PREV (was active)"
-        sudo rm -rf "./config-$PREV"
-        sudo cp -R ./config "./config-$PREV"
+# ---------- 3. Bootstrap: minimale structuur aanmaken ----------
+bootstrap_deployment() {
+    local dep="$1" dir="./config-$dep"
+    echo "🔧 Bootstrapping ./config-$dep (first run)"
+    mkdir -p "$dir"/{$(echo $DIRS | tr ' ' ',')}
+
+    # Minimale HA-config zodat de container start
+    if [ ! -f "$dir/homeassistant/configuration.yaml" ]; then
+        cat > "$dir/homeassistant/configuration.yaml" <<'EOF'
+default_config:
+recorder:
+  db_url: sqlite:////data/home-assistant_v2.db
+  purge_keep_days: 5
+EOF
+    fi
+    touch "$dir/homeassistant/automations.yaml" \
+          "$dir/homeassistant/scripts.yaml" \
+          "$dir/homeassistant/scenes.yaml"
+
+    # Mosquitto
+    if [ ! -f "$dir/mosquitto/mosquitto.conf" ]; then
+        cat > "$dir/mosquitto/mosquitto.conf" <<'EOF'
+listener 1883
+allow_anonymous false
+password_file /mosquitto/passwd
+persistence true
+persistence_location /mosquitto/data/
+log_dest stdout
+EOF
+    fi
+
+    # Zigbee2MQTT (wachtwoord vul je daarna in)
+#    if [ ! -f "$dir/zigbee2mqtt/configuration.yaml" ]; then
+#        cat > "$dir/zigbee2mqtt/configuration.yaml" <<'EOF'
+#homeassistant:
+#  enabled: true
+#mqtt:
+#  server: mqtt://localhost:1883
+#  user: homeassistant
+#  password: CHANGE_ME
+#serial:
+#  port: /dev/ttyUSB0
+#rontend:
+#  port: 8080
+#permit_join: false
+#EOF
+#    fi
+
+    echo "   ⚠️  Vul daarna in: mosquitto passwd, zigbee2mqtt password, devices"
+}
+
+# ---------- 4. Sync-hulpfuncties ----------
+sync_config_to() {
+    local target="$1"
+    if [ -d "$SYNC_ROOT" ]; then
+        echo "💾 Syncing $SYNC_ROOT -> ./config-$target"
+        sudo rm -rf "./config-$target"
+        sudo cp -R "$SYNC_ROOT" "./config-$target"
     fi
 }
 
-# ---------- 4. Acties ----------
+save_active_config() {
+    if [ -f "$STATE_FILE" ] && [ -d "$SYNC_ROOT" ]; then
+        PREV=$(cat "$STATE_FILE")
+        if [ -d "./config-$PREV" ]; then
+            sync_config_to "$PREV"
+        else
+            # Deployment-map bestond niet meer: maak hem aan, anders data weg
+            echo "⚠️  ./config-$PREV missing; creating from current ./config"
+            sudo cp -R "$SYNC_ROOT" "./config-$PREV"
+        fi
+    fi
+}
+
+# ---------- 5. Acties ----------
 case "$ACTION" in
     start)
         echo "🚀 Starting $COMPONENT for $DEPLOYMENT..."
 
-        # Safeguard vóór alles: wijzigingen uit ./config terug naar de
-        # deployment die nog actief was, zodat een dubbele start zonder
-        # tussenliggende stop niets verliest.
-        save_active_config
+        # Eerste start: deployment-map bestaat nog niet -> bootstrap
+        if [ ! -d "./config-$DEPLOYMENT" ]; then
+            bootstrap_deployment "$DEPLOYMENT"
+            # bij allereerste start is er niets om te veiligstellen
+            sudo rm -rf "$SYNC_ROOT"
+        else
+            save_active_config
+            sudo rm -rf "$SYNC_ROOT"
+        fi
 
-        # Nu de gewenste deployment activeren
-        sudo rm -rf ./config
-        sudo cp -R "./config-$DEPLOYMENT" ./config
+        sudo cp -R "./config-$DEPLOYMENT" "$SYNC_ROOT"
         echo "$DEPLOYMENT" > "$STATE_FILE"
 
         $COMPOSE_CMD up -d
@@ -66,19 +133,14 @@ case "$ACTION" in
     stop)
         echo "🛑 Stopping $COMPONENT for $DEPLOYMENT..."
 
-        # Wijzigingen uit ./config terug naar de actieve deployment
-        if [ -f "$STATE_FILE" ] && [ -d "./config" ]; then
+        if [ -f "$STATE_FILE" ] && [ -d "$SYNC_ROOT" ]; then
             ACTIVE=$(cat "$STATE_FILE")
-            echo "💾 Saving changes from ./config to ./config-$ACTIVE"
-            sudo rm -rf "./config-$ACTIVE"
-            sudo cp -R ./config "./config-$ACTIVE"
+            sync_config_to "$ACTIVE"
         else
             echo "⚠️  No active deployment recorded; nothing to save."
         fi
 
         $COMPOSE_CMD stop
-
-        # State wissen: ./config is nu consistent met config-<deployment>
         rm -f "$STATE_FILE"
         echo "✅ Stopped. Active deployment cleared."
         ;;
@@ -90,6 +152,6 @@ case "$ACTION" in
             echo "   Active deployment : none (not started via this script)"
         fi
         echo "   Requested         : $DEPLOYMENT"
-        sudo $COMPOSE_CMD ps
+        docker compose --env-file ./env-$DEPLOYMENT.env -f ./docker-compose.yml ps
         ;;
 esac

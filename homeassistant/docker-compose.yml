@@ -1,13 +1,74 @@
+name: homeassistant-${DEPLOYMENT}
+
+volumes:
+  ha-recorder:
+
 services:
   homeassistant:
-    container_name: homeassistant
-    image: ghcr.io/home-assistant/home-assistant:stable
-    volumes:
-      - /home/bvpelt/Develop/openhab-deploy/homeassistant/config:/config
-      - /etc/localtime:/etc/localtime:ro
-      - /run/dbus:/run/dbus:ro
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
+    container_name: ha-homeassistant
     restart: unless-stopped
-    privileged: true
-    network_mode: host   # nodig voor Bluetooth (Casambi) en UPnP; poort 8123 zit hiermee rechtstreeks op de host
+    network_mode: host
+
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW 
+
+    security_opt:
+      - apparmor:unconfined
+
+    volumes:
+      - ./config/homeassistant:/config
+      - ha-recorder:/data       # database, buiten de deployment-sync
+      - /etc/localtime:/etc/localtime:ro
+      # Bluetooth via BlueZ en D-Bus
+      - /run/dbus:/run/dbus:ro      
+
+#    devices:
+#      - ${ZIGBEE_DEVICE:-/dev/ttyUSB0}:/dev/ttyUSB0
+
+
     environment:
-      - TZ="Europe/Amsterdam"
+      - TZ=${TZ}
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: ha-mosquitto
+    restart: unless-stopped
+    network_mode: host
+
+    volumes:
+      - ./config/mosquitto:/mosquitto
+
+#  zigbee2mqtt:
+#    image: koenkk/zigbee2mqtt:1.42.0
+#    container_name: ha-zigbee2mqtt
+#    restart: unless-stopped
+#    network_mode: host
+#    user: "1000:1000"           # draai niet als root
+#    volumes:
+#      - ./config/zigbee2mqtt:/app/data
+#    devices:
+#      - ${ZIGBEE_DEVICE:-/dev/ttyUSB0}:/dev/ttyUSB0
+#    depends_on:
+#      - mosquitto
+
+  node-red:
+    image: nodered/node-red:3.1.15
+    container_name: ha-nodered
+    restart: unless-stopped
+    network_mode: host
+
+    volumes:
+      - ./config/node-red:/data
+    depends_on:
+      - homeassistant
+
+  esphome:
+    image: esphome/esphome:2025.10.0
+    container_name: ha-esphome
+    restart: unless-stopped
+    network_mode: host
+
+    volumes:
+      - ./config/esphome:/config
