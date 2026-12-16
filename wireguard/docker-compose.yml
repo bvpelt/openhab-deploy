@@ -1,0 +1,70 @@
+
+services:
+
+  wireguard-admin:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: wireguard-admin
+    hostname: wireguard-admin
+
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      SERVERURL: ${SERVERURL}
+      SERVERPORT: ${ADMIN_PORT}
+      PEERS: ${ADMIN_PEERS}
+      PEERDNS: ${LAN_DNS}
+      INTERNAL_SUBNET: ${ADMIN_SUBNET}
+      ALLOWEDIPS: ${LAN_SUBNET},${ADMIN_SUBNET}/24
+      LOG_CONFS: "false"
+
+    volumes:
+      - ./admin/config:/config
+      - /lib/modules:/lib/modules:ro
+
+    ports:
+      - "${ADMIN_PORT}:51820/udp"
+
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+
+    restart: unless-stopped
+
+
+  wireguard-user:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: wireguard-user
+    hostname: wireguard-user
+
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      SERVERURL: ${SERVERURL}
+      SERVERPORT: ${USER_PORT}
+      PEERS: ${USER_PEERS}
+      PEERDNS: ${LAN_DNS}
+      INTERNAL_SUBNET: ${USER_SUBNET}
+      # ALLOWEDIPS: ${LAN_SUBNET},${USER_SUBNET}/24
+      ALLOWEDIPS: 192.168.2.34/32
+      LOG_CONFS: "false"
+
+    volumes:
+      - ./user/config:/config
+      - /lib/modules:/lib/modules:ro
+
+    ports:
+      - "${USER_PORT}:51820/udp"
+
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+
+    restart: unless-stopped

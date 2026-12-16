@@ -2,3 +2,7 @@ homeassistant/config
 homeassistant/config-home
 homeassistant/config-kerk
 homeassistant/.active_deployment
+
+wireguard/.env
+wireguard/admin 
+wireguard/user
