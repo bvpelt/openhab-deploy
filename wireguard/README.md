@@ -1,5 +1,7 @@
 # Wireguard
 
+[external link](https://docs.linuxserver.io/images/docker-wireguard/)
+
 # Netwerkarchitectuur
 Ik gebruik voorlopig het volgende IP-plan.
 
@@ -785,6 +787,7 @@ Linuxserver.io version:- 1.0.20260223-r0-ls133 Build-date:- 2026-12-11T04:21:40+
 bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
 ```
 
+
 ## Config
 
 When peer is active
@@ -795,3 +798,25 @@ docker exec -it wireguard-admin /app/show-peer adminandroid
 
 shows the qr code for that peer.
 
+### Updates
+
+Most of our images are static, versioned, and require an image update and container recreation to update the app inside. With some exceptions (noted in the relevant readme.md), we do not recommend or support updating apps inside the container. Please consult the Application Setup section above to see if it is recommended for the image.
+
+Below are the instructions for updating containers:
+
+Via Docker Compose¶
+
+#### Updates 
+
+- Update images
+  - All images
+    > ```docker-compose pull```
+  - Single image
+    > ```docker-compose pull wireguard-admin```
+- Update containers
+  - All containers
+    > ```docker-compose up -d```
+  - Single container
+    > ```docker-compose up -d wireguard-admin```
+- Remove the old dangling images
+  > ```docker image prune```
