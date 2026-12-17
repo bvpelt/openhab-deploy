@@ -41,6 +41,14 @@ up() {
         iptables -w -D FORWARD -o "$WG_IF" -j "$CHAIN"
     done
 
+    # Verwijder eventueel bestaande NAT-regels.
+    while iptables -w -t nat -C POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do
+        iptables -w -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
+    done
+
+    # Voeg NAT-regel toe voor verkeer van VPN naar LAN.
+    iptables -w -t nat -A POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
+
     # Plaats de ACL vóór de bestaande algemene FORWARD-regels.
     iptables -w -I FORWARD 1 -o "$WG_IF" -j "$CHAIN"
     iptables -w -I FORWARD 1 -i "$WG_IF" -j "$CHAIN"
@@ -57,6 +65,12 @@ down() {
     while iptables -w -C FORWARD -o "$WG_IF" -j "$CHAIN" 2>/dev/null; do
         iptables -w -D FORWARD -o "$WG_IF" -j "$CHAIN"
     done
+
+    # Verwijder eventueel bestaande NAT-regels.
+    while iptables -w -t nat -C POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do
+        iptables -w -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
+    done
+
 
     # Verwijder onze eigen keten.
     if iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
