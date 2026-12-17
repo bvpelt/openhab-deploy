@@ -83,17 +83,17 @@ Belangrijk voor de verhuizing naar Raspberry Pi: deze directories zijn de blijve
 ## Environment variables
 Ik zou de volgende variabelen gebruiken:
 
-| Variabele	      | ADMIN	                    | USER                         |
+| Variabele	      | ADMIN	                      | USER                         |
 |-----------------|-----------------------------|------------------------------|
-| SERVERURL	      | Jouw publieke IP/DNS	    | Idem                         |
-| SERVERPORT	  | 51820	                    | 51821                        |
+| SERVERURL	      | Jouw publieke IP/DNS	      | Idem                         |
+| SERVERPORT	    | 51820	                      | 51821                        |
 | PEERS	          | admin-laptop, admin-android | user-android                 |
-| PEERDNS	      | 192.168.2.254	            | 192.168.2.254                |
+| PEERDNS	        | 192.168.2.254	              | 192.168.2.254                |
 | INTERNAL_SUBNET | 10.13.13.0	                | 10.13.14.0                   |
-| ALLOWEDIPS	  | 192.168.2.0/24	            | Voorlopig nader in te vullen |
-| PUID	          | 1000	                    | 1000                         |
-| PGID	          | 1000	                    | 1000                         |
-| TZ	          | Europe/Amsterdam	        | Europe/Amsterdam             | 
+| ALLOWEDIPS	    | 192.168.2.0/24	            | Voorlopig nader in te vullen |
+| PUID	          | 1000	                      | 1000                         |
+| PGID	          | 1000	                      | 1000                         |
+| TZ	            | Europe/Amsterdam	          | Europe/Amsterdam             | 
 
 De LinuxServer-image gebruikt deze variabelen om de WireGuard-server en clientprofielen te genereren. De peers worden opgeslagen onder /config/peer_....  [LinuxServer.io](https://github.com/linuxserver/docker-wireguard)
 
@@ -133,7 +133,7 @@ Beveiliging nog niet voldoende
 
 | Onderdeel	         | Huidige situatie                                |
 |--------------------|-------------------------------------------------|
-| UFW	             | Uitgeschakeld                                   |
+| UFW	               | Uitgeschakeld                                   |
 | Firewallbackend    | iptables v1.8.10 met nftables-backend           |
 | Docker-netwerk     | wireguard_default, subnet 172.20.0.0/16         |
 | ADMIN-container    | 172.20.0.3                                      |
@@ -141,7 +141,7 @@ Beveiliging nog niet voldoende
 | Docker DOCKER-USER | Nog leeg                                        |
 | Containerfirewall  | ADMIN	Staat al het doorgestuurde verkeer toe |
 | Containerfirewall  | USER	Staat al het doorgestuurde verkeer toe     |
-| NAT	             | Masquerading actief in beide containers         |
+| NAT	               | Masquerading actief in beide containers         |
 
 De huidige regels:
 - \-A FORWARD \-i wg0 \-j ACCEPT
@@ -270,3 +270,528 @@ De Docker-IP-adressen zijn bekend
 | wireguard-admin	| 172.20.0.3 |
 | wireguard-user	| 172.20.0.2 |
 | Docker gateway	| 172.20.0.1 |
+
+## Trouble shouting
+
+### Tonen activatie wireguard
+
+#### Admin
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker compose logs wireguard-admin
+wireguard-admin  | [migrations] started
+wireguard-admin  | [migrations] no migrations found
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  | 
+wireguard-admin  |       ██╗     ███████╗██╗ ██████╗
+wireguard-admin  |       ██║     ██╔════╝██║██╔═══██╗
+wireguard-admin  |       ██║     ███████╗██║██║   ██║
+wireguard-admin  |       ██║     ╚════██║██║██║   ██║
+wireguard-admin  |       ███████╗███████║██║╚██████╔╝
+wireguard-admin  |       ╚══════╝╚══════╝╚═╝ ╚═════╝
+wireguard-admin  | 
+wireguard-admin  |    Brought to you by linuxserver.io
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  | 
+wireguard-admin  | To support the app dev(s) visit:
+wireguard-admin  | WireGuard: https://www.wireguard.com/donations/
+wireguard-admin  | 
+wireguard-admin  | To support LSIO projects visit:
+wireguard-admin  | https://www.linuxserver.io/donate/
+wireguard-admin  | 
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  | GID/UID
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  | 
+wireguard-admin  | User UID:    1000
+wireguard-admin  | User GID:    1000
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  | Linuxserver.io version: 1.0.20260223-r0-ls133
+wireguard-admin  | Build-date: 2026-12-11T04:21:40+00:00
+wireguard-admin  | ───────────────────────────────────────
+wireguard-admin  |     
+wireguard-admin  | Uname info: Linux wireguard-admin 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 GNU/Linux
+wireguard-admin  | **** As the wireguard module is already active you can remove the SYS_MODULE capability from your container run/compose. ****
+wireguard-admin  | ****     If your host does not automatically load the iptables module, you may still need the SYS_MODULE capability.     ****
+wireguard-admin  | **** Server mode is selected ****
+wireguard-admin  | **** External server address is set to home6.ddns.net ****
+wireguard-admin  | **** External server port is set to 51820. Make sure that port is properly forwarded to port 51820 inside this container ****
+wireguard-admin  | **** Internal subnet is set to 10.13.13.0 ****
+wireguard-admin  | **** AllowedIPs for peers 192.168.2.0/24,10.13.13.0/24 ****
+wireguard-admin  | **** Peer DNS servers will be set to 192.168.2.254 ****
+wireguard-admin  | **** Server mode is selected ****
+wireguard-admin  | **** No changes to parameters. Existing configs are used. ****
+wireguard-admin  | [custom-init] No custom files found, skipping...
+wireguard-admin  | maxprocs: Leaving GOMAXPROCS=14: CPU quota undefined
+wireguard-admin  | .:53
+wireguard-admin  | CoreDNS-1.13.2
+wireguard-admin  | linux/amd64, go1.26.9, 
+wireguard-admin  | **** Found WG conf /config/wg_confs/wg0.conf, adding to list ****
+wireguard-admin  | **** Activating tunnel /config/wg_confs/wg0.conf ****
+wireguard-admin  | [#] ip link add dev wg0 type wireguard
+wireguard-admin  | [#] wg addconf wg0 /dev/fd/63
+wireguard-admin  | [#] ip -4 address add 10.13.13.1 dev wg0
+wireguard-admin  | [#] ip link set mtu 1420 up dev wg0
+wireguard-admin  | [#] ip -4 route add 10.13.13.4/32 dev wg0
+wireguard-admin  | [#] ip -4 route add 10.13.13.3/32 dev wg0
+wireguard-admin  | [#] ip -4 route add 10.13.13.2/32 dev wg0
+wireguard-admin  | [#] /config/admin-iptable.bash up
+wireguard-admin  | ADMIN firewall geactiveerd
+wireguard-admin  | **** All tunnels are now active ****
+wireguard-admin  | [ls.io-init] done.
+
+```
+#### User
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker compose logs wireguard-user
+wireguard-user  | [migrations] started
+wireguard-user  | [migrations] no migrations found
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  | 
+wireguard-user  |       ██╗     ███████╗██╗ ██████╗
+wireguard-user  |       ██║     ██╔════╝██║██╔═══██╗
+wireguard-user  |       ██║     ███████╗██║██║   ██║
+wireguard-user  |       ██║     ╚════██║██║██║   ██║
+wireguard-user  |       ███████╗███████║██║╚██████╔╝
+wireguard-user  |       ╚══════╝╚══════╝╚═╝ ╚═════╝
+wireguard-user  | 
+wireguard-user  |    Brought to you by linuxserver.io
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  | 
+wireguard-user  | To support the app dev(s) visit:
+wireguard-user  | WireGuard: https://www.wireguard.com/donations/
+wireguard-user  | 
+wireguard-user  | To support LSIO projects visit:
+wireguard-user  | https://www.linuxserver.io/donate/
+wireguard-user  | 
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  | GID/UID
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  | 
+wireguard-user  | User UID:    1000
+wireguard-user  | User GID:    1000
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  | Linuxserver.io version: 1.0.20260223-r0-ls133
+wireguard-user  | Build-date: 2026-12-11T04:21:40+00:00
+wireguard-user  | ───────────────────────────────────────
+wireguard-user  |     
+wireguard-user  | Uname info: Linux wireguard-user 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 GNU/Linux
+wireguard-user  | **** As the wireguard module is already active you can remove the SYS_MODULE capability from your container run/compose. ****
+wireguard-user  | ****     If your host does not automatically load the iptables module, you may still need the SYS_MODULE capability.     ****
+wireguard-user  | **** Server mode is selected ****
+wireguard-user  | **** External server address is set to home6.ddns.net ****
+wireguard-user  | **** External server port is set to 51821. Make sure that port is properly forwarded to port 51820 inside this container ****
+wireguard-user  | **** Internal subnet is set to 10.13.14.0 ****
+wireguard-user  | **** AllowedIPs for peers 192.168.2.0/24,10.13.14.0/24 ****
+wireguard-user  | **** Peer DNS servers will be set to 192.168.2.254 ****
+wireguard-user  | **** Server mode is selected ****
+wireguard-user  | **** No changes to parameters. Existing configs are used. ****
+wireguard-user  | [custom-init] No custom files found, skipping...
+wireguard-user  | maxprocs: Leaving GOMAXPROCS=14: CPU quota undefined
+wireguard-user  | .:53
+wireguard-user  | CoreDNS-1.13.2
+wireguard-user  | linux/amd64, go1.26.9, 
+wireguard-user  | **** Found WG conf /config/wg_confs/wg0.conf, adding to list ****
+wireguard-user  | **** Activating tunnel /config/wg_confs/wg0.conf ****
+wireguard-user  | [#] ip link add dev wg0 type wireguard
+wireguard-user  | [#] wg addconf wg0 /dev/fd/63
+wireguard-user  | [#] ip -4 address add 10.13.14.1 dev wg0
+wireguard-user  | [#] ip link set mtu 1420 up dev wg0
+wireguard-user  | [#] ip -4 route add 10.13.14.2/32 dev wg0
+wireguard-user  | [#] /config/user-iptable.bash up
+wireguard-user  | USER firewall geactiveerd
+wireguard-user  | **** All tunnels are now active ****
+wireguard-user  | [ls.io-init] done.
+
+```
+
+### Tonen routing gegevens
+
+#### Admin
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ip route show
+default via 172.20.0.1 dev eth0 
+10.13.13.2 dev wg0 scope link 
+10.13.13.3 dev wg0 scope link 
+10.13.13.4 dev wg0 scope link 
+172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.3 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ip rule show
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ip route show table all
+default via 172.20.0.1 dev eth0 
+10.13.13.2 dev wg0 scope link 
+10.13.13.3 dev wg0 scope link 
+10.13.13.4 dev wg0 scope link 
+172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.3 
+local 10.13.13.1 dev wg0 table local proto kernel scope host src 10.13.13.1 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+local 172.20.0.3 dev eth0 table local proto kernel scope host src 172.20.0.3 
+broadcast 172.20.255.255 dev eth0 table local proto kernel scope link src 172.20.0.3 
+local ::1 dev lo table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev wg0 table local proto kernel metric 256 pref medium
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L FORWARD -n -v --line-numbers
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+1        0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+2        0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L VPN-ACL -n -v
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        192.168.2.0/24      
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        10.13.13.0/24       
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+#### User
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user ip route show
+default via 172.20.0.1 dev eth0 
+10.13.14.2 dev wg0 scope link 
+172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.2 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user ip rule show
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user ip route show table all
+default via 172.20.0.1 dev eth0 
+10.13.14.2 dev wg0 scope link 
+172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.2 
+local 10.13.14.1 dev wg0 table local proto kernel scope host src 10.13.14.1 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+local 172.20.0.2 dev eth0 table local proto kernel scope host src 172.20.0.2 
+broadcast 172.20.255.255 dev eth0 table local proto kernel scope link src 172.20.0.2 
+local ::1 dev lo table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev wg0 table local proto kernel metric 256 pref medium
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L FORWARD -n -v --line-numbers
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+1        0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+2        0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L VPN-ACL -n -v
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     tcp  --  wg0    *       10.13.14.0/24        192.168.2.34         tcp dpt:8123
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+### Configuratie controleren
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker compose config
+name: wireguard
+services:
+  wireguard-admin:
+    restart: unless-stopped
+    container_name: wireguard-admin
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      ALLOWEDIPS: 192.168.2.0/24,10.13.13.0/24
+      INTERNAL_SUBNET: 10.13.13.0
+      LOG_CONFS: "false"
+      PEERDNS: auto
+      PEERS: adminubuntu,adminwindows,adminandroid
+      PGID: "1000"
+      PUID: "1000"
+      SERVERPORT: "51820"
+      SERVERURL: home6.ddns.net
+      TZ: Europe/Amsterdam
+    hostname: wireguard-admin
+    image: lscr.io/linuxserver/wireguard:latest
+    networks:
+      default: null
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    volumes:
+      - type: bind
+        source: /home/bvpelt/Develop/openhab-deploy/wireguard/admin/config
+        target: /config
+        bind: {}
+      - type: bind
+        source: /lib/modules
+        target: /lib/modules
+        read_only: true
+        bind: {}
+    ports:
+      - mode: ingress
+        target: 51820
+        published: "51820"
+        protocol: udp
+  wireguard-user:
+    restart: unless-stopped
+    container_name: wireguard-user
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      ALLOWEDIPS: 192.168.2.34/32
+      INTERNAL_SUBNET: 10.13.14.0
+      LOG_CONFS: "false"
+      PEERDNS: auto
+      PEERS: userandroid
+      PGID: "1000"
+      PUID: "1000"
+      SERVERPORT: "51821"
+      SERVERURL: home6.ddns.net
+      TZ: Europe/Amsterdam
+    hostname: wireguard-user
+    image: lscr.io/linuxserver/wireguard:latest
+    networks:
+      default: null
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    volumes:
+      - type: bind
+        source: /home/bvpelt/Develop/openhab-deploy/wireguard/user/config
+        target: /config
+        bind: {}
+      - type: bind
+        source: /lib/modules
+        target: /lib/modules
+        read_only: true
+        bind: {}
+    ports:
+      - mode: ingress
+        target: 51820
+        published: "51821"
+        protocol: udp
+networks:
+  default:
+    name: wireguard_default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+```
+
+### Netwerk verbindingen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ss -tunap
+Netid State     Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
+udp   UNCONN    0      0         127.0.0.11:39265      0.0.0.0:*   
+udp   ESTAB     0      0          127.0.0.1:42596   127.0.0.11:53   users:(("coredns",pid=270,fd=9))
+udp   UNCONN    0      0            0.0.0.0:51820      0.0.0.0:*   
+udp   ESTAB     0      0          127.0.0.1:55769   127.0.0.11:53   users:(("coredns",pid=270,fd=8))
+udp   UNCONN    0      0                  *:53               *:*    users:(("coredns",pid=270,fd=7))
+udp   UNCONN    0      0               [::]:51820         [::]:*   
+tcp   LISTEN    0      4096      127.0.0.11:46389      0.0.0.0:*   
+tcp   TIME-WAIT 0      0          127.0.0.1:37990    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42216    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42240    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42260    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42266    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42286    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42306    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42324    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42342    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42356    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42386    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42448    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42468    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42480    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42500    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42524    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42544    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42564    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42578    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42594    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:42620    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43350    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43378    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43402    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43424    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43428    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43440    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43452    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43464    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:43478    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48130    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48148    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48168    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48184    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48204    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48226    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48256    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48286    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48304    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:48322    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53490    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53512    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53524    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53542    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53556    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53572    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53600    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53606    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53634    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:53654    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57386    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57406    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57418    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57442    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57470    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57476    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57498    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57510    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57534    127.0.0.1:8080
+tcp   TIME-WAIT 0      0          127.0.0.1:57562    127.0.0.1:8080
+tcp   LISTEN    0      4096               *:8080             *:*    users:(("coredns",pid=270,fd=3))
+tcp   LISTEN    0      4096               *:53               *:*    users:(("coredns",pid=270,fd=6))
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+```
+
+### Support
+
+Support Info
+
+#### Shell access whilst the container is running:
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec -it wireguard-admin /bin/bash
+root@wireguard-admin:/# ifconfig
+eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500
+        inet 172.20.0.2  netmask 255.255.0.0  broadcast 172.20.255.255
+        ether 6e:0b:d7:94:46:c0  txqueuelen 0  (Ethernet)
+        RX packets 3892  bytes 2912977 (2.7 MiB)
+        RX errors 0  dropped 0  overruns 0  frame 0
+        TX packets 4649  bytes 2991127 (2.8 MiB)
+        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0
+
+lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536
+        inet 127.0.0.1  netmask 255.0.0.0
+        inet6 ::1  prefixlen 128  scopeid 0x10<host>
+        loop  txqueuelen 1000  (Local Loopback)
+        RX packets 32316  bytes 2423278 (2.3 MiB)
+        RX errors 0  dropped 0  overruns 0  frame 0
+        TX packets 32316  bytes 2423278 (2.3 MiB)
+        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0
+
+wg0: flags=209<UP,POINTOPOINT,RUNNING,NOARP>  mtu 1420
+        inet 10.13.13.1  netmask 255.255.255.255  destination 10.13.13.1
+        unspec 00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00  txqueuelen 1000  (UNSPEC)
+        RX packets 2186  bytes 289284 (282.5 KiB)
+        RX errors 0  dropped 0  overruns 0  frame 0
+        TX packets 2689  bytes 2671196 (2.5 MiB)
+        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0
+
+root@wireguard-admin:/# ip route list
+default via 172.20.0.1 dev eth0 
+10.13.13.2 dev wg0 scope link 
+10.13.13.3 dev wg0 scope link 
+10.13.13.4 dev wg0 scope link 
+172.20.0.0/16 dev eth0 proto kernel scope link src 172.20.0.2 
+root@wireguard-admin:/# 
+exit
+
+```
+
+#### Monitor the logs of the container in realtime:
+
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker logs -f wireguard-admin
+[migrations] started
+[migrations] no migrations found
+───────────────────────────────────────
+
+      ██╗     ███████╗██╗ ██████╗
+      ██║     ██╔════╝██║██╔═══██╗
+      ██║     ███████╗██║██║   ██║
+      ██║     ╚════██║██║██║   ██║
+      ███████╗███████║██║╚██████╔╝
+      ╚══════╝╚══════╝╚═╝ ╚═════╝
+
+   Brought to you by linuxserver.io
+───────────────────────────────────────
+
+To support the app dev(s) visit:
+WireGuard: https://www.wireguard.com/donations/
+
+To support LSIO projects visit:
+https://www.linuxserver.io/donate/
+
+───────────────────────────────────────
+GID/UID
+───────────────────────────────────────
+
+User UID:    1000
+User GID:    1000
+───────────────────────────────────────
+Linuxserver.io version: 1.0.20260223-r0-ls133
+Build-date: 2026-12-11T04:21:40+00:00
+───────────────────────────────────────
+    
+Uname info: Linux wireguard-admin 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 GNU/Linux
+**** As the wireguard module is already active you can remove the SYS_MODULE capability from your container run/compose. ****
+****     If your host does not automatically load the iptables module, you may still need the SYS_MODULE capability.     ****
+**** Server mode is selected ****
+**** External server address is set to home6.ddns.net ****
+**** External server port is set to 51820. Make sure that port is properly forwarded to port 51820 inside this container ****
+**** Internal subnet is set to 10.13.13.0 ****
+**** AllowedIPs for peers 192.168.2.0/24,10.13.13.0/24 ****
+**** PEERDNS var is either not set or is set to "auto", setting peer DNS to 10.13.13.1 to use wireguard docker host's DNS. ****
+**** Server mode is selected ****
+**** No changes to parameters. Existing configs are used. ****
+[custom-init] No custom files found, skipping...
+maxprocs: Leaving GOMAXPROCS=14: CPU quota undefined
+.:53
+CoreDNS-1.13.2
+linux/amd64, go1.26.9, 
+**** Found WG conf /config/wg_confs/wg0.conf, adding to list ****
+**** Activating tunnel /config/wg_confs/wg0.conf ****
+[#] ip link add dev wg0 type wireguard
+[#] wg addconf wg0 /dev/fd/63
+[#] ip -4 address add 10.13.13.1 dev wg0
+[#] ip link set mtu 1420 up dev wg0
+[#] ip -4 route add 10.13.13.4/32 dev wg0
+[#] ip -4 route add 10.13.13.3/32 dev wg0
+[#] ip -4 route add 10.13.13.2/32 dev wg0
+[#] iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o eth+ -j MASQUERADE
+**** All tunnels are now active ****
+[ls.io-init] done.
+
+```
+
+#### Container version number:
+
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker inspect -f '{{ index .Config.Labels "build_version" }}' wireguard-admin
+Linuxserver.io version:- 1.0.20260223-r0-ls133 Build-date:- 2026-12-11T04:21:40+00:00
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+#### Image version number:
+
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker inspect -f '{{ index .Config.Labels "build_version" }}' lscr.io/linuxserver/wireguard:latest
+Linuxserver.io version:- 1.0.20260223-r0-ls133 Build-date:- 2026-12-11T04:21:40+00:00
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+## Config
+
+When peer is active
+
+```bash
+docker exec -it wireguard-admin /app/show-peer adminandroid
+```
+
+shows the qr code for that peer.
+
