@@ -1011,9 +1011,346 @@ Dit wordt straks interessant bij WireGuard.
 
 **Een VPN voegt namelijk extra headers toe, waardoor de effectieve MTU kleiner kan moeten zijn dan 1500.**
 
+## Routes beheren
+
+Nu gaan we een aantal commando's oefenen.
+
+We gebruiken een fictief testnetwerk:
+```text
+10.50.0.0/16
+```
+
+We gebruiken daarbij geen bestaande gateway, zodat we de internetverbinding niet beïnvloeden.
+
+### Een route toevoegen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route add 10.50.0.0/16 \
+    dev wlp0s20f3 \
+    scope link
+```
+Wat gebeurt er?
+
+Je vertelt Linux dat het netwerk 10.50.0.0/16 rechtstreeks via Wi-Fi bereikbaar is.
+
+Controle
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route show 10.50.0.0/16
+10.50.0.0/16 dev wlp0s20f3 scope link 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+### Routebeslissing testen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route get 10.50.1.10
+10.50.1.10 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+```
+
+Je zult zien dat Linux de route via wlp0s20f3 selecteert.
+
+**Let op: dit betekent nog niet dat het apparaat daadwerkelijk bereikbaar is. Linux zal proberen het bestemmingsadres via ARP te vinden.**
+
+### Een tweede route toevoegen
+
+Nu voegen we een specifiekere route toe
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route add 10.50.1.0/24 \
+    dev wlp0s20f3 \
+    scope link \
+    metric 200
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+Er zijn nu twee routes
+
+```text
+10.50.0.0/16 dev wlp0s20f3
+10.50.1.0/24 dev wlp0s20f3
+```
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route get 10.50.1.10
+10.50.1.10 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route get 10.50.2.10
+10.50.2.10 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+```
+
+Verwacht
+- 10.50.1.10 gebruikt /24.
+- 10.50.2.10 gebruikt /16.
+
+Dit demonstreert Longest Prefix Match.
+
+### Routes verwijderen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route del 10.50.1.0/24
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route del 10.50.0.0/16
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route show
+default via 192.168.2.254 dev wlp0s20f3 proto dhcp src 192.168.2.34 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-90631bbc70c3 proto kernel scope link src 172.18.0.1 linkdown 
+172.19.0.0/16 dev br-5f29a48ddd5d proto kernel scope link src 172.19.0.1 linkdown 
+172.20.0.0/16 dev br-547508297e19 proto kernel scope link src 172.20.0.1 
+192.168.2.0/24 dev wlp0s20f3 proto kernel scope link src 192.168.2.34 metric 600 
+192.168.39.0/24 dev virbr1 proto kernel scope link src 192.168.39.1 linkdown 
+192.168.122.0/24 dev virbr0 proto kernel scope link src 192.168.122.1 linkdown 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+## Routingtabellen zijn geen interfaces
+
+Dit onderscheid wil ik alvast introduceren.
+
+Je hebt momenteel één belangrijke routingtabel:
+main (254)
+
+
+Maar je kunt meerdere routingtabellen aanmaken.
+
+Bijvoorbeeld
+
+| Tabel	| Doel                            |
+|-------|---------------------------------|
+| main	| Normaal LAN- en internetverkeer |
+| 100	| Verkeer via WireGuard           |
+| 200	| Verkeer van beheerders          |
+| 300	| Verkeer van gebruikers          |   
+ 
+Een interface hoeft niet aan één routingtabel gekoppeld te zijn. Verschillende tabellen kunnen dezelfde interfaces gebruiken, met verschillende routes.
+
+Dat is de basis van policy-based routing.
+
 # Module 3 – IP-adressen met ip addr
 # Module 4 – Routingtabellen met ip route
-# Module 5 – Policy-based routing met ip rule
+# Module 5 – Policy-based routing (PBR) met ip rule
+
+Nu gaan we een stap verder. Dit is een van de belangrijkste onderdelen van iproute2, vooral wanneer je met VPN's, Docker en gescheiden netwerktoegang werkt.
+
+Het centrale concept is:
+
+**Bij gewone routing bepaalt voornamelijk het bestemmingsadres welke route wordt gekozen. Bij Policy-Based Routing kunnen ook andere eigenschappen van een pakket bepalen welke routingtabel wordt gebruikt.**
+
+## De architectuur: RPDB en FIB
+
+Linux gebruikt twee mechanismen die nauw samenwerken:
+- RPDB Routing Policy Database
+- FIB Forwarding Information Base
+
+![linux-routing-03](./images/linux-routing-03.png)
+
+De RPDB bepaalt welke routingtabellen worden geraadpleegd. 
+
+De FIB bevat de routes die daadwerkelijk gebruikt kunnen worden.
+
+## De standaard routing policies
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip rule show
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+De kernel werkt deze regels op volgorde van prioriteit af.
+
+| Prioriteit	| Regel	         | Betekenis |
+|---------------|----------------|-----------|
+| 0	            | lookup local	 | Controleer lokale bestemmingen |
+| 32766	        | lookup main	 | Raadpleeg gewone routingtabel |
+| 32767	        | lookup default | Raadpleeg aanvullende standaardtabel |
+| 
+
+Een belangrijk detail: een regel die een tabel raadpleegt, beëindigt niet noodzakelijk de volledige RPDB-verwerking.
+
+Als de geraadpleegde tabel geen bruikbare route oplevert, kan Linux doorgaan met de volgende policyregel.
+
+Dat gaan we straks zelf testen.
+
+## Zelf een routing policy definiëren
+
+```text
+ip rule add SELECTOR ACTION
+```
+
+De belangrijkste selectors zijn
+| Selector	| Betekenis                             |
+|-----------|---------------------------------------|
+| from	    | Bron-IP of bronnetwerk                | 
+| to	    | Bestemmings-IP of bestem mingsnetwerk | 
+| iif	    | Inkomende interface                   | 
+| oif	    | Uitgaande interface ( bij geschikte lokale  routes)  |
+| fwmark	| Firewallmark van een  pakket          |
+| uidrange	| UID-bereik van de lokale gebruiker    |
+| ipproto	| IP-protocol                           |
+| sport	    | Bronpoort                             |
+| dport	    | Bestemmingspoort                      |
+
+En de belangrijkste acties:
+
+| Actie	      | Betekenis                        |
+|-------------|----------------------------------|
+| lookup	  | Raadpleeg een routingtabel       |
+| blackhole	  | Pakket stilzwijgend laten vallen |
+| unreachable | Pakket afwijzen als onbereikbaar |
+| prohibit	  | Pakket afwijzen wegens beleid    |
+
+Voorbeelden
+
+```bash
+# Verkeer van een bepaald subnet via tabel 100
+sudo ip rule add from 10.13.13.0/24 table 100 priority 1000
+
+# Verkeer naar een bepaald netwerk via tabel 200
+sudo ip rule add to 192.168.50.0/24 table 200 priority 1100
+
+# Verkeer van een bepaalde Linux-gebruiker via tabel 300
+sudo ip rule add uidrange 1000-1000 table 300 priority 1200
+```
+
+## Praktijkexperiment: je eigen routing policy
+
+We gaan een geïsoleerd experiment uitvoeren.
+
+We gebruiken hiervoor twee speciaal gereserveerde documentatienetwerken:
+- 192.0.2.0/24 als test-bronnetwerk.
+- 203.0.113.0/24 als test-bestemmingsnetwerk.
+
+Deze netwerken zijn niet bedoeld voor normaal internetverkeer en zijn niet actief.
+
+We gebruiken routingtabel 100.
+
+### Een naam aan tabel 100 geven
+
+Voeg ```100 vpn_test``` toe aan /etc/iproute2/rt_tables
+
+Dit is alleen een naamgeving voor het gemak. De kernel werkt met tabelnummer 100.
+
+Controleer
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route show table vpn_test
+Error: ipv4: FIB table does not exist.
+Dump terminated
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$
+```
+
+### Een route toevoegen aan tabel 100
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route add 203.0.113.0/24 \
+    dev lo \
+    scope link \
+    table vpn_test
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+```
+
+We gebruiken lo (loopback) uitsluitend om de routekeuze zichtbaar te maken. Dit is geen echte VPN-route.
+
+Controleer
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route show table 100
+203.0.113.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route show table vpn_test
+203.0.113.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+### Een policy definiëren
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip rule add \
+    from 192.0.2.0/24 \
+    lookup vpn_test \
+    priority 1000
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip rule show
+0:	from all lookup local
+1000:	from 192.0.2.0/24 lookup vpn_test
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+### Toevoegen tijdelijk ip adres
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip addr add 192.0.2.10/32 dev lo
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip addr show dev lo
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet 192.0.2.10/32 scope global lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host noprefixroute 
+       valid_lft forever preferred_lft forever
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+### De routing policy testen
+
+Nu komt het interessante gedeelte.
+
+Vraag de kernel een routebeslissing te nemen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route get 203.0.113.10 from 192.0.2.10
+203.0.113.10 from 192.0.2.10 dev lo table vpn_test uid 1000 
+    cache <local> 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+# Geen matchende policy
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip route get 203.0.113.10 from 198.51.100.10
+RTNETLINK answers: Network is unreachable
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+### Opruimen
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip addr del 192.0.2.10/32 dev lo
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip rule del priority 1000
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ sudo ip route flush table vpn_test
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip addr show dev lo
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host noprefixroute 
+       valid_lft forever preferred_lft forever
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ip rule show
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$
+```
+
+Verwijder de naam vpn_test daarna weer uit /etc/iproute2/rt_tables.
+
+### Wat moet je onthouden?
+Er zijn vier belangrijke principes:
+1. ip rule bepaalt welke routingtabel wordt geraadpleegd.
+2. ip route bepaalt welke routes in die tabel beschikbaar zijn.
+3. De laagste rule-prioriteit wordt als eerste verwerkt.
+4. Binnen een routingtabel geldt Longest Prefix Match.
+
 # Module 6 – Geavanceerde routing
 # Module 7 – Diagnostiek en testen
 # Module 8 – Persistentie en automatisering
