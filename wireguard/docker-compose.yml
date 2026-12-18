@@ -53,8 +53,7 @@ services:
       PEERS: ${USER_PEERS}
       PEERDNS: ${LAN_DNS}
       INTERNAL_SUBNET: ${USER_SUBNET}
-      # ALLOWEDIPS: ${LAN_SUBNET},${USER_SUBNET}/24
-      ALLOWEDIPS: 192.168.2.34/32
+      ALLOWEDIPS: 192.168.2.34/32,${USER_SUBNET}/24
       LOG_CONFS: "false"
 
     volumes:

@@ -2,6 +2,30 @@
 
 [external link](https://docs.linuxserver.io/images/docker-wireguard/)
 
+Download the github project
+
+First time
+- start the docker config using ```./startup-wireguard.bash``` from the root directory
+
+After startup add the following lines to the admin/user wg_confs/wg0.conf file to define the VPN_ACL firewall rules.
+
+For admin add
+[Interface]
+...
+PostUp = /config/admin-iptable.bash up
+PostDown = /config/admin-iptable.bash down
+
+For user add
+[Interface]
+...
+PostUp = /config/user-iptable.bash up
+PostDown = /config/user-iptable.bash down
+
+Stop the docker compose ```docker compose stop```
+Restart to activate the firewall rules ```./startup-wireguard.bash```
+
+These configurations files (wg_confs/wg0.conf) are geneated based on the .env file and the docker-compose file, but contains the key values. Thats why they are not included into the github repository.
+
 # Netwerkarchitectuur
 Ik gebruik voorlopig het volgende IP-plan.
 
@@ -449,6 +473,44 @@ Chain VPN-ACL (2 references)
     0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        10.13.13.0/24       
     0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
 bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+vpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L  -n -v
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+    0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        192.168.2.0/24      
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        10.13.13.0/24       
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0  
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L  -n -v
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+    0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        192.168.2.0/24      
+    0     0 ACCEPT     all  --  wg0    *       10.13.13.0/24        10.13.13.0/24       
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0          
 ```
 
 #### User
@@ -488,6 +550,44 @@ Chain VPN-ACL (2 references)
     0     0 ACCEPT     tcp  --  wg0    *       10.13.14.0/24        192.168.2.34         tcp dpt:8123
     0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
 bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L  -n -v
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+    0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     tcp  --  wg0    *       10.13.14.0/24        192.168.2.34         tcp dpt:8123
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0        
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L  -n -v
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 VPN-ACL    all  --  wg0    *       0.0.0.0/0            0.0.0.0/0           
+    0     0 VPN-ACL    all  --  *      wg0     0.0.0.0/0            0.0.0.0/0           
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain VPN-ACL (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+    0     0 ACCEPT     tcp  --  wg0    *       10.13.14.0/24        192.168.2.34         tcp dpt:8123
+    0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
 ```
 
 ### Configuratie controleren

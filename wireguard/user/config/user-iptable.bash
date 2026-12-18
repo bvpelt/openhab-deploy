@@ -5,6 +5,7 @@ set -euo pipefail
 CHAIN="VPN-ACL"
 WG_IF="wg0"
 VPN_SUBNET="10.13.14.0/24"
+LAN_SUBNET="192.168.2.0/24"
 HA_IP="192.168.2.34"
 HA_PORT="8123"
 
