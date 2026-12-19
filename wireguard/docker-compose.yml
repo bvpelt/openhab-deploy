@@ -29,6 +29,10 @@ services:
     ports:
       - "${ADMIN_PORT}:51820/udp"
 
+    networks:
+          wg_net:
+            ipv4_address: ${ADMIN_DOCKER_IP:-172.20.0.2}
+
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
 
@@ -63,7 +67,21 @@ services:
     ports:
       - "${USER_PORT}:51820/udp"
 
+    networks:
+      wg_net:
+        ipv4_address: ${USER_DOCKER_IP:-172.20.0.3}      
+
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
 
     restart: unless-stopped
+
+networks:
+  wg_net:
+    name: wireguard_default
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: ${WG_DOCKER_SUBNET:-172.20.0.0/24}
+          gateway: ${WG_DOCKER_GATEWAY:-172.20.0.1}

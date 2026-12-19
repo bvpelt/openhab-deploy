@@ -1352,6 +1352,918 @@ Er zijn vier belangrijke principes:
 4. Binnen een routingtabel geldt Longest Prefix Match.
 
 # Module 6 – Geavanceerde routing
+Je leert hoe Linux meerdere routingtabellen kan gebruiken, hoe je verkeer op basis van kenmerken naar verschillende gateways stuurt en hoe je voorkomt dat verkeer onbedoeld via de verkeerde netwerkverbinding loopt.
+
+We bouwen de kennis geleidelijk op richting jouw WireGuard-project, waarin je onderscheid wilt maken tussen admin- en user-verkeer.
+
+**Leerdoelen**
+
+Na deze module kun je:
+1. Meerdere routingtabellen ontwerpen en beheren.
+2. Policy-based routing toepassen met ip rule.
+3. Verkeer selecteren op basis van bronadres, firewallmarkering en gebruikers-ID.
+4. De volgorde en werking van routingregels analyseren.
+5. Voorkomen dat verkeer via een ongewenste route ontsnapt.
+6. Routingproblemen systematisch onderzoeken.
+
+## De klassieke routing versus policy-based routing
+
+Tot nu toe hebben we vooral gewerkt met de standaard routingtabel main.
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route show table main
+default via 192.168.2.254 dev wlp0s20f3 proto dhcp src 192.168.2.34 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-90631bbc70c3 proto kernel scope link src 172.18.0.1 linkdown 
+172.19.0.0/16 dev br-5f29a48ddd5d proto kernel scope link src 172.19.0.1 linkdown 
+172.20.0.0/16 dev br-547508297e19 proto kernel scope link src 172.20.0.1 
+192.168.2.0/24 dev wlp0s20f3 proto kernel scope link src 192.168.2.34 metric 600 
+192.168.39.0/24 dev virbr1 proto kernel scope link src 192.168.39.1 linkdown 
+192.168.122.0/24 dev virbr0 proto kernel scope link src 192.168.122.1 linkdown 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Bij klassieke routing kijkt Linux hoofdzakelijk naar het bestemmingsadres.
+
+Bijvoorbeeld
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route get 8.8.8.8
+8.8.8.8 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Linux zoekt de best passende route en kiest de standaardgateway.
+
+Maar stel dat we twee soorten verkeer hebben:
+- Admin-verkeer: moet via een VPN-tunnel.
+- User-verkeer: moet via een andere VPN-route.
+- Overig verkeer: mag de normale internetverbinding gebruiken.
+
+Dan is alleen kijken naar het bestemmingsadres onvoldoende.
+
+We willen ook rekening houden met de **herkomst of kenmerken van het pakket**.
+
+Dat noemen we Policy-Based Routing (PBR).
+
+## Meerdere routingtabellen
+
+Linux ondersteunt meerdere routingtabellen. Iedere tabel kan een eigen verzameling routes bevatten.
+
+De standaardtabellen zijn:
+
+| Tabel	   | Betekenis                                           |
+|----------|-----------------------------------------------------|
+| local	   | Lokale adressen en lokale bestemmingen              |
+| main	   | Normale systeemroutes                               |
+| default  | Standaard lege tabel, beschikbaar voor aanvullingen |
+
+Daarnaast kun je zelf tabellen definiëren.
+
+Je hebt eerder al deze tabel aangemaakt door ```100 vpn_test``` toe te voegen aan /etc/iproute2/rt_tables
+
+Huidige inhoud:
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ cat /etc/iproute2/rt_tables
+#
+# reserved values
+#
+255	local
+254	main
+253	default
+0	unspec
+#
+# local
+#
+#1	inr.ruhep
+
+```
+
+Gewijzigde inhoud
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ cat /etc/iproute2/rt_tables
+#
+# reserved values
+#
+255	local
+254	main
+253	default
+0	unspec
+#
+# local
+#
+#1	inr.ruhep
+100     vpn_test
+bvpelt@uranus:~/Develop/openhab-deploy$
+```
+
+Bekijk de routes
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table vpn_test
+Error: ipv4: FIB table does not exist.
+Dump terminated
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+De tabel is nog leeg!
+
+Voeg route toe aan tabel 100. We gebruiken lo (loopback) uitsluitend om de routekeuze zichtbaar te maken. Dit is geen echte VPN-route.
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip route add 203.0.113.0/24 \
+    dev lo \
+    scope link \
+    table vpn_test
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table 100
+203.0.113.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table vpn_test
+203.0.113.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy$    
+```
+
+Belangrijk onderscheid:
+- ip route bepaalt welke routes in een tabel staan.
+- ip rule bepaalt wanneer een tabel wordt geraadpleegd.
+
+Een tabel wordt dus niet automatisch gebruikt omdat hij bestaat.
+
+## Hoe Linux bepaalt welke routingtabel wordt gebruikt
+
+Linux doorloopt de regels in de RPDB op volgorde van prioriteit. Een lager getal betekent een hogere prioriteit.
+
+Bijvoorbeeld:
+
+| 0:      | from all lookup local               |
+|---------|-------------------------------------|
+| 1000:   | from 10.13.13.0/24 lookup vpn_admin |
+| 1100:   | from 10.13.13.0/24 lookup vpn_user  |
+| 32766:  | from all lookup main                |
+| 32767:  | from all lookup default             |
+
+Stel dat een pakket afkomstig is van 10.13.13.25.
+
+Linux doet dan het volgende:
+1. Regel 0: is de bestemming lokaal? Zo niet, dan gaat Linux verder.
+2. Regel 1000: valt het bronadres binnen 10.13.13.0/24? Ja, dus tabel vpn_admin wordt geraadpleegd.
+3. Als die tabel een bruikbare route oplevert, wordt die route gebruikt.
+4. Als de tabel geen bruikbare route oplevert, kan Linux doorgaan met de volgende regel.
+
+Dat vierde punt is belangrijk: een lookup-regel betekent niet automatisch dat verkeer geblokkeerd wordt wanneer de tabel geen route bevat.
+
+Wanneer stopt Linux met zoeken?
+
+Niet iedere regel is een lookup-regel. Je kunt ook regels gebruiken die het verkeer expliciet afwijzen.
+
+| Actie	      | Betekenis                                                            |
+|-------------|----------------------------------------------------------------------|
+| lookup	  | Zoek een route in een tabel                                          |
+| blackhole	  | Verwerp het pakket stilzwijgend                                      |
+| unreachable | Verwerp het pakket met een melding dat de bestemming onbereikbaar is |
+| prohibit	  | Verwerp het pakket met een administratieve blokkademelding           |
+
+Dit verschil is belangrijk bij het beveiligen van VPN-verkeer. Daar komen we straks op terug.
+
+## Routing op basis van firewallmarkeringen (fwmark)
+
+Tot nu toe hebben we vooral gekeken naar bronadressen.
+
+Voorbeeld
+
+```text
+ip rule add from 10.13.13.0/24 lookup vpn_admin
+```
+
+Maar soms wil je niet op basis van het IP-adres beslissen, maar op basis van een kenmerk dat een firewall aan een pakket heeft toegekend.
+
+Dat kan met een firewallmarkering, oftewel fwmark.
+
+Een markering is een getal dat Linux intern aan een pakket koppelt. Het is geen onderdeel van het IP-pakket dat over het netwerk wordt verzonden.
+
+Bijvoorbeeld:
+| Markering	| Betekenis                          |
+|-----------|------------------------------------|
+| 0x1	    | Admin-verkeer                      |
+| 0x2	    | User-verkeer                       |
+| 0x3	    | Speciaal beheer- of servicetraffic |
+
+Je kunt vervolgens regels maken (voorbeeld):
+
+```text
+sudo ip rule add priority 1000 fwmark 0x1/0xff lookup vpn_admin
+sudo ip rule add priority 1100 fwmark 0x2/0xff lookup vpn_user
+```
+
+De mask 0xff betekent dat Linux alleen de laagste acht bits van de markering vergelijkt.
+
+Als je de regels aanmaakt en controleert, dan zie je
+
+```text
+1000: from all fwmark 0x1/0xff lookup vpn_admin
+1100: from all fwmark 0x2/0xff lookup vpn_user
+```
+
+Testen kan als volgt
+
+```text
+ip route get 8.8.8.8 mark 0x1
+ip route get 8.8.8.8 mark 0x2
+```
+
+De uitkomst is afhankelijk van de routes die in vpn_admin en vpn_user staan.
+
+Op dit moment hoef je deze regels nog niet uit te voeren. We gaan eerst begrijpen hoe de markering wordt toegekend.
+
+Een firewall zoals nftables kan bijvoorbeeld een markering instellen
+
+```text
+meta mark set 0x1
+```
+
+Daarna kan de RPDB die markering gebruiken om een routingtabel te selecteren.
+
+In een echte configuratie moet je ook nadenken over het behouden van markeringen voor alle pakketten van een verbinding. Daarvoor worden onder andere connection marks (ct mark) gebruikt.
+
+## Een eigen standaardroute per routingtabel
+
+Een belangrijk voordeel van meerdere routingtabellen is dat iedere tabel een eigen standaardroute kan hebben.
+
+Stel dat je twee VPN-tunnels hebt
+
+![linux-routing-04](./images/linux-routing-04.png)
+
+De bijbehorende routes zouden bijvoorbeeld zijn
+
+```text
+sudo ip route add default dev wg-admin table vpn_admin
+sudo ip route add default dev wg-user table vpn_user
+```
+
+Dit zijn voorbeelden voor een systeem waarop die interfaces daadwerkelijk bestaan. Voer ze dus niet uit op je huidige machine als je deze interfaces niet hebt.
+
+Het resultaat:
+- Admin-verkeer dat bij vpn_admin terechtkomt, gaat via wg-admin.
+- User-verkeer dat bij vpn_user terechtkomt, gaat via wg-user.
+- Verkeer dat niet door een eerdere policy rule wordt opgevangen, kan via tabel main worden afgehandeld.
+
+## Een VPN-lek voorkomen
+
+Hier zit een belangrijk beveiligingsrisico.
+
+Stel dat je deze regel hebt
+
+```text
+ip rule add priority 1000 from 10.13.13.0/24 lookup vpn_admin
+```
+En in vpn_admin staat
+
+```text
+default dev wg-admin
+```
+
+Wat gebeurt er als de VPN-interface wegvalt en de route verdwijnt?
+
+Dan kan de lookup mislukken. Linux gaat verder met de volgende regel, bijvoorbeeld
+
+```text
+32766: from all lookup main
+```
+
+En tabel main bevat mogelijk
+
+```text
+default via 192.168.2.254 dev wlp0s20f3
+```
+
+Het verkeer kan dan buiten de VPN om via je normale internetverbinding worden verstuurd.
+
+**Oplossing: een expliciete blokkaderegel**
+
+Je kunt na de VPN-lookup een regel plaatsen die het verkeer blokkeert als de VPN-route niet beschikbaar is:
+
+```text
+sudo ip rule add priority 1000 from 10.13.13.0/24 lookup vpn_admin
+sudo ip rule add priority 1001 from 10.13.13.0/24 prohibit
+```
+
+De logica is:
+1. Linux probeert eerst vpn_admin.
+2. Is daar een bruikbare route, dan wordt die gebruikt.
+3. Is er geen bruikbare route, dan volgt de prohibit-regel.
+4. Linux komt dus niet meer bij de standaardroute van main.
+
+Dit principe noemen we een fail-closed-configuratie: bij een probleem wordt verkeer geblokkeerd in plaats van ongemerkt via een andere verbinding verstuurd.
+
+In een echte WireGuard-configuratie moet je daarnaast rekening houden met DNS, IPv6, firewallregels en eventueel verkeer dat al in bestaande verbindingen zit.
+
+## Andere selectors van ip rule
+
+Naast from en fwmark kun je meer eigenschappen gebruiken om verkeer te selecteren.
+
+| Selector	| Betekenis                                            | Voorbeeld          |
+| from	    | Bronadres	                                           | from 10.13.13.0/24 |
+| to	    | Bestemmingsadres	                                   | to 192.168.2.0/24  |
+| iif	    | Inkomende interface	                               | iif wg0            |
+| oif	    | Uitgaande interface voor lokaal gegenereerd verkeer  | oif wlp0s20f3      |
+| fwmark	| Firewallmarkering                                    | fwmark 0x1         |
+| uidrange	| Linux-gebruikers-ID	                               | uidrange 1000-1000 |
+| ipproto	| IP-protocol	                                       | ipproto tcp        |
+| dport	    | TCP/UDP-bestemmingspoort                             | dport 443          |
+
+Voorbeelden
+
+```text
+# Verkeer naar een bepaald netwerk
+ip rule add priority 1200 to 192.168.2.0/24 lookup main
+
+# Verkeer dat binnenkomt via WireGuard
+ip rule add priority 1300 iif wg0 lookup vpn_admin
+
+# Verkeer van een bepaalde Linux-gebruiker
+ip rule add priority 1400 uidrange 1000-1000 lookup vpn_user
+```
+
+Let op: iif en oif zijn niet hetzelfde. iif kijkt naar de interface waarop een pakket binnenkomt; oif kan bij lokaal gegenereerd verkeer worden gebruikt om te selecteren op de gebonden uitgaande interface.
+
+## Praktijkopdracht: analyseer je huidige routingconfiguratie
+
+We gaan nog niets wijzigen. Eerst bekijken we hoe je huidige systeem ervoor staat.
+
+Voer op je huidige machine deze opdrachten uit
+
+```bash
+# Alle IPv4-routingregels
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 rule show
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+
+# Alle IPv4-routingtabellen
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route show table all
+203.0.113.0/24 dev lo table vpn_test scope link 
+default via 192.168.2.254 dev wlp0s20f3 proto dhcp src 192.168.2.34 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-90631bbc70c3 proto kernel scope link src 172.18.0.1 linkdown 
+172.19.0.0/16 dev br-5f29a48ddd5d proto kernel scope link src 172.19.0.1 linkdown 
+172.20.0.0/16 dev br-547508297e19 proto kernel scope link src 172.20.0.1 
+192.168.2.0/24 dev wlp0s20f3 proto kernel scope link src 192.168.2.34 metric 600 
+192.168.39.0/24 dev virbr1 proto kernel scope link src 192.168.39.1 linkdown 
+192.168.122.0/24 dev virbr0 proto kernel scope link src 192.168.122.1 linkdown 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+local 172.17.0.1 dev docker0 table local proto kernel scope host src 172.17.0.1 
+broadcast 172.17.255.255 dev docker0 table local proto kernel scope link src 172.17.0.1 linkdown 
+local 172.18.0.1 dev br-90631bbc70c3 table local proto kernel scope host src 172.18.0.1 
+broadcast 172.18.255.255 dev br-90631bbc70c3 table local proto kernel scope link src 172.18.0.1 linkdown 
+local 172.19.0.1 dev br-5f29a48ddd5d table local proto kernel scope host src 172.19.0.1 
+broadcast 172.19.255.255 dev br-5f29a48ddd5d table local proto kernel scope link src 172.19.0.1 linkdown 
+local 172.20.0.1 dev br-547508297e19 table local proto kernel scope host src 172.20.0.1 
+broadcast 172.20.255.255 dev br-547508297e19 table local proto kernel scope link src 172.20.0.1 
+local 192.168.2.34 dev wlp0s20f3 table local proto kernel scope host src 192.168.2.34 
+broadcast 192.168.2.255 dev wlp0s20f3 table local proto kernel scope link src 192.168.2.34 
+local 192.168.39.1 dev virbr1 table local proto kernel scope host src 192.168.39.1 
+broadcast 192.168.39.255 dev virbr1 table local proto kernel scope link src 192.168.39.1 linkdown 
+local 192.168.122.1 dev virbr0 table local proto kernel scope host src 192.168.122.1 
+broadcast 192.168.122.255 dev virbr0 table local proto kernel scope link src 192.168.122.1 linkdown 
+
+# De route naar internet
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 8.8.8.8
+8.8.8.8 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+
+# Een gesimuleerde lookup met een firewallmarkering    
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 8.8.8.8 mark 0x1
+8.8.8.8 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 mark 1 uid 1000 
+    cache 
+
+# Een gesimuleerde lookup met een andere markering    
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 8.8.8.8 mark 0x2
+8.8.8.8 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 mark 2 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Omdat we nog geen fwmark-regels hebben toegevoegd, zullen de laatste twee opdrachten waarschijnlijk dezelfde route opleveren als de gewone lookup.
+
+## Analyse van jouw routingconfiguratie
+
+Controleer of de testtabellen vrij zijn
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ cat /etc/iproute2/rt_tables
+#
+# reserved values
+#
+255	local
+254	main
+253	default
+0	unspec
+#
+# local
+#
+#1	inr.ruhep
+100     vpn_test
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table 101
+Error: ipv4: FIB table does not exist.
+Dump terminated
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table 102
+Error: ipv4: FIB table does not exist.
+Dump terminated
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Maak twee routingtabellen met test-routes. We gebruiken hier bewust numerieke tabel-ID's. Je hoeft hiervoor /etc/iproute2/rt_tables niet aan te passen.
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip route add 198.51.100.0/24 dev lo scope link table 101
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip route add 203.0.113.0/24 dev lo scope link table 102
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+
+# Controle
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table 101
+198.51.100.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy$ ip route show table 102
+203.0.113.0/24 dev lo scope link 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+
+```
+
+Maak de policy rules
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip rule add priority 1000 fwmark 0x1/0xff lookup 101
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip rule add priority 1001 fwmark 0x2/0xff lookup 102
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+
+# Controle
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 rule show
+0:	from all lookup local
+1000:	from all fwmark 0x1/0xff lookup 101
+1001:	from all fwmark 0x2/0xff lookup 102
+32766:	from all lookup main
+32767:	from all lookup default
+bvpelt@uranus:~/Develop/openhab-deploy$
+```
+
+Test de routekeuze
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 198.51.100.10 mark 0x1
+198.51.100.10 dev lo table 101 src 192.168.2.34 mark 1 uid 1000 
+    cache <local> 
+bvpelt@uranus:~/Develop/openhab-deploy$
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 203.0.113.10 mark 0x2
+203.0.113.10 dev lo table 102 src 192.168.2.34 mark 2 uid 1000 
+    cache <local> 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+
+# Geen markering - table main
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 198.51.100.10
+198.51.100.10 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy$
+
+# Verkeerde markering - geen explicite route dus default
+bvpelt@uranus:~/Develop/openhab-deploy$ ip -4 route get 198.51.100.10 mark 0x2
+198.51.100.10 via 192.168.2.254 dev wlp0s20f3 src 192.168.2.34 mark 2 uid 1000 
+    cache 
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Opruimen
+
+```bash
+vpelt@uranus:~/Develop/openhab-deploy$ sudo ip rule del priority 1000
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip rule del priority 1001
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip route flush table 101
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo ip route flush table 102
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+# Module 7 – nftables, firewallmarkeringen en WireGuard
+
+In deze module verbinden we drie onderdelen van Linux-netwerkbeheer:
+1. nftables – herkent en markeert netwerkverkeer.
+2. ip rule – bepaalt op basis van die markering welke routingtabel gebruikt wordt.
+3. ip route – bepaalt via welke interface of gateway het verkeer wordt verstuurd.
+
+Dit vormt de basis voor een gescheiden netwerktoegang voor jouw WireGuard-admin- en user-clients.
+
+We bouwen het stapsgewijs op. Eerst leer je hoe nftables werkt, daarna maken we de koppeling met policy-based routing.
+
+## De architectuur
+
+In jouw WireGuard-project gebruiken we als uitgangspunt:
+- WireGuard-interface: wg0
+- VPN-netwerk: 10.13.13.0/24
+- Admin- en user-verkeer worden afzonderlijk behandeld.
+- Het interne LAN: 192.168.2.0/24
+
+Een belangrijk onderscheid: WireGuard zelf kent peers, publieke sleutels en toegestane IP-adressen (AllowedIPs). Het kent niet automatisch de rollen admin en user. Die rollen moeten we zelf vertalen naar IP-adressen, firewallregels en routingbeleid.
+
+Een mogelijke architectuur:
+
+![linux-routing-05](./images/linux-routing-05.png)
+
+## Nftables
+nftables is het moderne Linux-framework voor packet filtering, NAT en classificatie van netwerkverkeer.
+
+Je kunt ermee:
+- Verkeer toestaan of blokkeren.
+- Verkeer herkennen aan bron- en bestemmingsadres.
+- Verkeer herkennen aan TCP/UDP-poorten.
+- Pakketten markeren.
+- NAT toepassen.
+- Verbindingen volgen met connection tracking.
+
+Controleer of nftables aanwezig is:
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ nft --version
+nftables v1.0.9 (Old Doc Yak #3)
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+Controleer active ruleset
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ sudo nft list ruleset
+[sudo] password for bvpelt: 
+# Warning: table ip filter is managed by iptables-nft, do not touch!
+table ip filter {
+	chain LIBVIRT_INP {
+		iifname "virbr1" udp dport 53 counter packets 0 bytes 0 accept
+		iifname "virbr1" tcp dport 53 counter packets 0 bytes 0 accept
+		iifname "virbr1" udp dport 67 counter packets 0 bytes 0 accept
+		iifname "virbr1" tcp dport 67 counter packets 0 bytes 0 accept
+		iifname "virbr0" udp dport 53 counter packets 0 bytes 0 accept
+		iifname "virbr0" tcp dport 53 counter packets 0 bytes 0 accept
+		iifname "virbr0" udp dport 67 counter packets 0 bytes 0 accept
+		iifname "virbr0" tcp dport 67 counter packets 0 bytes 0 accept
+	}
+
+	chain INPUT {
+		type filter hook input priority filter; policy accept;
+		counter packets 67108 bytes 45268599 jump LIBVIRT_INP
+	}
+
+	chain LIBVIRT_OUT {
+		oifname "virbr1" udp dport 53 counter packets 0 bytes 0 accept
+		oifname "virbr1" tcp dport 53 counter packets 0 bytes 0 accept
+		oifname "virbr1" udp dport 68 counter packets 0 bytes 0 accept
+		oifname "virbr1" tcp dport 68 counter packets 0 bytes 0 accept
+		oifname "virbr0" udp dport 53 counter packets 0 bytes 0 accept
+		oifname "virbr0" tcp dport 53 counter packets 0 bytes 0 accept
+		oifname "virbr0" udp dport 68 counter packets 0 bytes 0 accept
+		oifname "virbr0" tcp dport 68 counter packets 0 bytes 0 accept
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy accept;
+		counter packets 67890 bytes 23727903 jump LIBVIRT_OUT
+	}
+
+	chain LIBVIRT_FWO {
+		iifname "virbr1" counter packets 0 bytes 0 reject
+		ip saddr 192.168.122.0/24 iifname "virbr0" counter packets 0 bytes 0 accept
+		iifname "virbr0" counter packets 0 bytes 0 reject
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy accept;
+		counter packets 0 bytes 0 jump DOCKER-USER
+		counter packets 0 bytes 0 jump DOCKER-FORWARD
+		counter packets 0 bytes 0 jump LIBVIRT_FWX
+		counter packets 0 bytes 0 jump LIBVIRT_FWI
+		counter packets 0 bytes 0 jump LIBVIRT_FWO
+	}
+
+	chain LIBVIRT_FWI {
+		oifname "virbr1" counter packets 0 bytes 0 reject
+		ip daddr 192.168.122.0/24 oifname "virbr0" ct state related,established counter packets 0 bytes 0 accept
+		oifname "virbr0" counter packets 0 bytes 0 reject
+	}
+
+	chain LIBVIRT_FWX {
+		iifname "virbr1" oifname "virbr1" counter packets 0 bytes 0 accept
+		iifname "virbr0" oifname "virbr0" counter packets 0 bytes 0 accept
+	}
+
+	chain DOCKER {
+		ip daddr 172.20.0.3 iifname != "br-547508297e19" oifname "br-547508297e19" udp dport 51820 counter packets 0 bytes 0 accept
+		ip daddr 172.20.0.2 iifname != "br-547508297e19" oifname "br-547508297e19" udp dport 51820 counter packets 0 bytes 0 accept
+		iifname != "br-547508297e19" oifname "br-547508297e19" counter packets 0 bytes 0 drop
+		iifname != "br-5f29a48ddd5d" oifname "br-5f29a48ddd5d" counter packets 0 bytes 0 drop
+		iifname != "br-90631bbc70c3" oifname "br-90631bbc70c3" counter packets 0 bytes 0 drop
+		iifname != "docker0" oifname "docker0" counter packets 0 bytes 0 drop
+	}
+
+	chain DOCKER-FORWARD {
+		counter packets 0 bytes 0 jump DOCKER-CT
+		counter packets 0 bytes 0 jump DOCKER-INTERNAL
+		counter packets 0 bytes 0 jump DOCKER-BRIDGE
+		iifname "br-547508297e19" counter packets 0 bytes 0 accept
+		iifname "br-5f29a48ddd5d" counter packets 0 bytes 0 accept
+		iifname "br-90631bbc70c3" counter packets 0 bytes 0 accept
+		iifname "docker0" counter packets 0 bytes 0 accept
+	}
+
+	chain DOCKER-BRIDGE {
+		oifname "br-547508297e19" counter packets 0 bytes 0 jump DOCKER
+		oifname "br-5f29a48ddd5d" counter packets 0 bytes 0 jump DOCKER
+		oifname "br-90631bbc70c3" counter packets 0 bytes 0 jump DOCKER
+		oifname "docker0" counter packets 0 bytes 0 jump DOCKER
+	}
+
+	chain DOCKER-CT {
+		oifname "br-547508297e19" ct state related,established counter packets 0 bytes 0 accept
+		oifname "br-5f29a48ddd5d" ct state related,established counter packets 0 bytes 0 accept
+		oifname "br-90631bbc70c3" ct state related,established counter packets 0 bytes 0 accept
+		oifname "docker0" ct state related,established counter packets 0 bytes 0 accept
+	}
+
+	chain DOCKER-INTERNAL {
+	}
+
+	chain DOCKER-USER {
+	}
+}
+# Warning: table ip nat is managed by iptables-nft, do not touch!
+table ip nat {
+	chain LIBVIRT_PRT {
+		ip saddr 192.168.122.0/24 ip daddr 224.0.0.0/24 counter packets 10 bytes 752 return
+		ip saddr 192.168.122.0/24 ip daddr 255.255.255.255 counter packets 0 bytes 0 return
+		ip saddr 192.168.122.0/24 ip daddr != 192.168.122.0/24 ip protocol tcp counter packets 0 bytes 0 masquerade to :1024-65535
+		ip saddr 192.168.122.0/24 ip daddr != 192.168.122.0/24 ip protocol udp counter packets 1 bytes 635 masquerade to :1024-65535
+		ip saddr 192.168.122.0/24 ip daddr != 192.168.122.0/24 counter packets 0 bytes 0 masquerade
+	}
+
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 172.17.0.0/16 oifname != "docker0" counter packets 0 bytes 0 masquerade
+		ip saddr 172.18.0.0/16 oifname != "br-90631bbc70c3" counter packets 0 bytes 0 masquerade
+		ip saddr 172.19.0.0/16 oifname != "br-5f29a48ddd5d" counter packets 0 bytes 0 masquerade
+		ip saddr 172.20.0.0/16 oifname != "br-547508297e19" counter packets 0 bytes 0 masquerade
+		counter packets 11927 bytes 841808 jump LIBVIRT_PRT
+	}
+
+	chain DOCKER {
+		iifname != "br-547508297e19" udp dport 51820 counter packets 0 bytes 0 dnat to 172.20.0.2:51820
+		iifname != "br-547508297e19" udp dport 51821 counter packets 0 bytes 0 dnat to 172.20.0.3:51820
+	}
+
+	chain PREROUTING {
+		type nat hook prerouting priority dstnat; policy accept;
+		fib daddr type local counter packets 434 bytes 185840 jump DOCKER
+	}
+
+	chain OUTPUT {
+		type nat hook output priority dstnat; policy accept;
+		ip daddr != 127.0.0.0/8 fib daddr type local counter packets 1 bytes 413 jump DOCKER
+	}
+}
+# Warning: table ip mangle is managed by iptables-nft, do not touch!
+table ip mangle {
+	chain LIBVIRT_PRT {
+		oifname "virbr1" udp dport 68 counter packets 0 bytes 0 xt target "CHECKSUM"
+		oifname "virbr0" udp dport 68 counter packets 0 bytes 0 xt target "CHECKSUM"
+	}
+
+	chain POSTROUTING {
+		type filter hook postrouting priority mangle; policy accept;
+		counter packets 69146 bytes 23903330 jump LIBVIRT_PRT
+	}
+}
+table ip6 filter {
+	chain LIBVIRT_INP {
+	}
+
+	chain INPUT {
+		type filter hook input priority filter; policy accept;
+		counter packets 142612 bytes 375536716 jump LIBVIRT_INP
+	}
+
+	chain LIBVIRT_OUT {
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy accept;
+		counter packets 97177 bytes 34878493 jump LIBVIRT_OUT
+	}
+
+	chain LIBVIRT_FWO {
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy accept;
+		counter packets 0 bytes 0 jump DOCKER-USER
+		counter packets 0 bytes 0 jump DOCKER-FORWARD
+		counter packets 0 bytes 0 jump LIBVIRT_FWX
+		counter packets 0 bytes 0 jump LIBVIRT_FWI
+		counter packets 0 bytes 0 jump LIBVIRT_FWO
+	}
+
+	chain LIBVIRT_FWI {
+	}
+
+	chain LIBVIRT_FWX {
+	}
+
+	chain DOCKER {
+	}
+
+	chain DOCKER-FORWARD {
+		counter packets 0 bytes 0 jump DOCKER-CT
+		counter packets 0 bytes 0 jump DOCKER-INTERNAL
+		counter packets 0 bytes 0 jump DOCKER-BRIDGE
+	}
+
+	chain DOCKER-BRIDGE {
+	}
+
+	chain DOCKER-CT {
+	}
+
+	chain DOCKER-INTERNAL {
+	}
+
+	chain DOCKER-USER {
+	}
+}
+# Warning: table ip6 nat is managed by iptables-nft, do not touch!
+table ip6 nat {
+	chain LIBVIRT_PRT {
+	}
+
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		counter packets 0 bytes 0 jump LIBVIRT_PRT
+	}
+
+	chain DOCKER {
+	}
+
+	chain PREROUTING {
+		type nat hook prerouting priority dstnat; policy accept;
+		fib daddr type local counter packets 0 bytes 0 jump DOCKER
+	}
+
+	chain OUTPUT {
+		type nat hook output priority dstnat; policy accept;
+		ip6 daddr != ::1 fib daddr type local counter packets 0 bytes 0 jump DOCKER
+	}
+}
+table ip6 mangle {
+	chain LIBVIRT_PRT {
+	}
+
+	chain POSTROUTING {
+		type filter hook postrouting priority mangle; policy accept;
+		counter packets 97613 bytes 34946333 jump LIBVIRT_PRT
+	}
+}
+table ip raw {
+	chain PREROUTING {
+		type filter hook prerouting priority raw; policy accept;
+		ip daddr 172.20.0.2 iifname != "br-547508297e19" counter packets 0 bytes 0 drop
+		ip daddr 172.20.0.3 iifname != "br-547508297e19" counter packets 0 bytes 0 drop
+	}
+}
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+
+```
+
+Controleer ook of de kernelmodule en service beschikbaar zijn
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy$ systemctl status nftables
+○ nftables.service - nftables
+     Loaded: loaded (/usr/lib/systemd/system/nftables.service; disabled; preset: enabled)
+     Active: inactive (dead)
+       Docs: man:nft(8)
+             http://wiki.nftables.org
+bvpelt@uranus:~/Develop/openhab-deploy$ 
+```
+
+De service hoeft niet actief te zijn om handmatig regels met nft toe te voegen. Het is wel belangrijk om te weten hoe jouw huidige firewall wordt beheerd. We willen geen bestaande Docker-, WireGuard- of andere firewallregels overschrijven.
+
+## De opbouw van nftables
+
+Een nftables-configuratie bestaat uit verschillende niveaus
+
+| Onderdeel	  | Functie                                         |
+|-------------|-------------------------------------------------|
+| Table       | Groepeert regels                                |
+| Chain       | Bevat regels voor een bepaalde verwerkingsfase  | 
+| Rule        | Beschrijft een match en een actie               |
+| Set	      | Bevat verzamelingen adressen of andere waarden  |
+
+Een eenvoudige voorbeeldstructuur
+
+```text
+table inet vpn_policy {
+    chain prerouting {
+        type filter hook prerouting priority mangle;
+        policy accept;
+
+        # Hier komen de markeerregels
+    }
+}
+```
+
+De betekenis:
+- inet: geldt voor IPv4 én IPv6.
+- vpn_policy: naam van onze tabel.
+- prerouting: chain die pakketten behandelt voordat de routebeslissing plaatsvindt.
+- hook prerouting: koppelt de chain aan de Linux-netwerkverwerking.
+- priority mangle: bepaalt de verwerkingsvolgorde ten opzichte van andere netfilter-hooks.
+- policy accept: laat pakketten standaard door deze chain gaan.
+
+Voor policy routing is prerouting belangrijk omdat we de markering moeten zetten voordat Linux de route bepaalt voor pakketten die via een interface binnenkomen.
+
+Ook lokaal gegenereerd verkeer kan markeringen nodig hebben. Daarvoor gebruiken we later een output-chain.
+
+We gaan dit nu toepassen op jouw bestaande WireGuard-ontwerp. Daarbij is één belangrijk punt: jouw ontwerp gebruikt twee afzonderlijke WireGuard-servers in Docker, niet één enkele wg0 met twee soorten clients.
+
+Uit de eerdere configuratiegegevens volgt dit ontwerp
+
+| Onderdeel             | ADMIN	         | USER                  |
+|-----------------------|----------------|-----------------------|
+| WireGuard-netwerk     | 10.13.13.0/24  | 10.13.14.0/24         |
+| WireGuard-serveradres | 10.13.13.1     | 10.13.14.1            |
+| Docker-IP             | 172.20.0.3     | 172.20.0.2            |
+| UDP-poort             | 51820          | 51821                 |
+| Toegang               | Volledig LAN   | Alleen Home Assistant |
+
+De Docker-host uranus heeft LAN-adres 192.168.2.34; het LAN is 192.168.2.0/24.
+
+De toegangsbeperking voor USER is dus heel specifiek: alleen Home Assistant op 192.168.2.34:8123, geen SSH en geen Samba.
+
+Dat betekent dat we de markeringen niet zomaar op basis van één WireGuard-interface kunnen instellen. We moeten rekening houden met de twee afzonderlijke Docker-containers en met de plek waar het verkeer op de host binnenkomt.
+
+## Waar moeten we de markering plaatsen
+
+Bij jouw Docker-opzet zijn er twee mogelijke plaatsen:
+1. **Binnen de WireGuard-container**: daar is het oorspronkelijke VPN-clientadres bekend, bijvoorbeeld 10.13.13.2.
+2. **Op de Docker-host**: daar komt het verkeer vanuit de container via de Docker-bridge binnen.
+
+Dit onderscheid is belangrijk vanwege NAT.
+
+De WireGuard-container kan het oorspronkelijke clientadres vervangen door zijn eigen Docker-IP-adres. In dat geval ziet de host niet meer 10.13.13.2, maar bijvoorbeeld 172.20.0.3.
+
+Daarom gaan we eerst vaststellen wat de host werkelijk ziet.
+
+![linux-routing-06](./images/linux-routing-06.png)
+
+Controle docker interfaces
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker compose ps -q | xargs -r docker inspect \
+  --format '{{.Name}} | {{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}'
+/wireguard-admin | wireguard_default=172.20.0.2 
+/wireguard-user | wireguard_default=172.20.0.3 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ NET=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' wireguard-admin)
+docker network inspect "$NET" --format '{{.Name}} ({{range .IPAM.Config}}{{.Subnet}}{{end}}){{range $id,$c := .Containers}} - {{.Name}}: {{.IPv4Address}}{{end}}'
+wireguard_default (172.20.0.0/16) - wireguard-admin: 172.20.0.2/16 - wireguard-user: 172.20.0.3/16
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ for c in wireguard-admin wireguard-user; do
+  echo "=== $c ==="
+  docker exec "$c" ip -br -4 addr show
+done
+=== wireguard-admin ===
+lo               UNKNOWN        127.0.0.1/8 
+eth0@if10        UP             172.20.0.2/16 
+wg0              UNKNOWN        10.13.13.1/32 
+=== wireguard-user ===
+lo               UNKNOWN        127.0.0.1/8 
+eth0@if11        UP             172.20.0.3/16 
+wg0              UNKNOWN        10.13.14.1/32 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+## nftables: verkeer herkennen en markeren
+
+Stel dat de host het ADMIN-verkeer ziet als afkomstig van 172.20.0.2 en USER-verkeer als afkomstig van 172.20.0.3.
+
+Dan kunnen we op de host markeringen toekennen:
+
+```text
+table inet vpn_policy {
+    chain prerouting {
+        type filter hook prerouting priority mangle;
+        policy accept;
+
+        ip saddr 172.20.0.2 meta mark set 0x1
+        ip saddr 172.20.0.3 meta mark set 0x2
+    }
+}
+```
+
 # Module 7 – Diagnostiek en testen
 # Module 8 – Persistentie en automatisering
 # Module 9 – Praktijkproject
