@@ -4,12 +4,19 @@ homeassistant/config-kerk
 homeassistant/.active_deployment
 
 wireguard/.env
+
+# ADMIN
 wireguard/admin/config/peer*
 wireguard/admin/config/server
 wireguard/admin/config/wg_confs
-wireguard/admin/config/coredns 
+wireguard/admin/config/coredns
+wireguard/admin/config/templates/*
+!wireguard/admin/config/templates/server.conf
 
+# USER
 wireguard/user/config/peer*
 wireguard/user/config/server
 wireguard/user/config/wg_confs
-wireguard/user/config/coredns 
+wireguard/user/config/coredns
+wireguard/user/config/templates/*
+!wireguard/user/config/templates/server.conf
