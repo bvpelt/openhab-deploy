@@ -1,95 +1,87 @@
 #!/bin/bash
+# Draait IN de admin-container via wg-quick (PreUp / PostUp / PostDown).
+# Beleid: admin mag het hele LAN en andere admin-peers bereiken, verder niets.
 set -euo pipefail
 
-CHAIN="VPN-ACL"
 WG_IF="wg0"
 VPN_SUBNET="10.13.13.0/24"
 LAN_SUBNET="192.168.2.0/24"
+WG_PORT="51820"
+
+FWD_CHAIN="VPN-ACL"
+IN_CHAIN="VPN-IN"
+LOG_PREFIX="ADMIN-DROP: "
+
+ipt()  { iptables  -w "$@"; }
+ip6t() { ip6tables -w "$@" 2>/dev/null || true; }
+
+lock() {
+    ipt  -P FORWARD DROP
+    ip6t -P FORWARD DROP
+}
+
+unlink_all() {
+    while ipt -D FORWARD -i "$WG_IF" -j "$FWD_CHAIN" 2>/dev/null; do :; done
+    while ipt -D FORWARD -o "$WG_IF" -j "$FWD_CHAIN" 2>/dev/null; do :; done
+    while ipt -D INPUT -j "$IN_CHAIN" 2>/dev/null; do :; done
+    while ipt -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do :; done
+}
 
 up() {
-    # Maak de eigen keten aan als deze nog niet bestaat.
-    iptables -w -N "$CHAIN" 2>/dev/null || true
+    lock
+    unlink_all
 
-    # Verwijder oude regels uit onze eigen keten.
-    iptables -w -F "$CHAIN"
+    # FORWARD-ACL
+    ipt -N "$FWD_CHAIN" 2>/dev/null || true
+    ipt -F "$FWD_CHAIN"
+    ipt -A "$FWD_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    ipt -A "$FWD_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j ACCEPT
+    ipt -A "$FWD_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -d "$VPN_SUBNET" -j ACCEPT
+    ipt -A "$FWD_CHAIN" -m limit --limit 5/min --limit-burst 10 \
+        -j LOG --log-prefix "$LOG_PREFIX"
+    ipt -A "$FWD_CHAIN" -j DROP
 
-    # Bestaande verbindingen en retourverkeer toestaan.
-    iptables -w -A "$CHAIN" \
-        -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    # INPUT-ACL (admin gebruikt CoreDNS in de container bij PEERDNS=auto)
+    ipt -N "$IN_CHAIN" 2>/dev/null || true
+    ipt -F "$IN_CHAIN"
+    ipt -A "$IN_CHAIN" -i lo -j ACCEPT
+    ipt -A "$IN_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    ipt -A "$IN_CHAIN" -p udp --dport "$WG_PORT" -j ACCEPT
+    ipt -A "$IN_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -p udp --dport 53 -j ACCEPT
+    ipt -A "$IN_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -p tcp --dport 53 -j ACCEPT
+    ipt -A "$IN_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -p icmp --icmp-type echo-request \
+        -m limit --limit 5/s -j ACCEPT
+    ipt -A "$IN_CHAIN" -i "$WG_IF" -m limit --limit 5/min --limit-burst 10 \
+        -j LOG --log-prefix "ADMIN-INPUT-DROP: "
+    ipt -A "$IN_CHAIN" -j DROP
 
-    # ADMIN mag het volledige LAN bereiken.
-    iptables -w -A "$CHAIN" \
-        -i "$WG_IF" \
-        -s "$VPN_SUBNET" \
-        -d "$LAN_SUBNET" -j ACCEPT
+    # NAT VPN -> LAN
+    ipt -t nat -A POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
 
-    # ADMIN-peers mogen onderling communiceren.
-    iptables -w -A "$CHAIN" \
-        -i "$WG_IF" \
-        -s "$VPN_SUBNET" \
-        -d "$VPN_SUBNET" -j ACCEPT
-
-    # Alles wat niet expliciet toegestaan is blokkeren.
-    iptables -w -A "$CHAIN" -j DROP
-
-    # Verwijder eventueel bestaande koppelingen.
-    while iptables -w -C FORWARD -i "$WG_IF" -j "$CHAIN" 2>/dev/null; do
-        iptables -w -D FORWARD -i "$WG_IF" -j "$CHAIN"
-    done
-
-    while iptables -w -C FORWARD -o "$WG_IF" -j "$CHAIN" 2>/dev/null; do
-        iptables -w -D FORWARD -o "$WG_IF" -j "$CHAIN"
-    done
-
-    # Verwijder eventueel bestaande NAT-regels.
-    while iptables -w -t nat -C POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do
-        iptables -w -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
-    done
-
-    # Voeg NAT-regel toe voor verkeer van VPN naar LAN.
-    iptables -w -t nat -A POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
-
-    # Plaats de ACL vóór de bestaande algemene FORWARD-regels.
-    iptables -w -I FORWARD 1 -o "$WG_IF" -j "$CHAIN"
-    iptables -w -I FORWARD 1 -i "$WG_IF" -j "$CHAIN"
+    # Koppelen
+    ipt -I FORWARD 1 -o "$WG_IF" -j "$FWD_CHAIN"
+    ipt -I FORWARD 1 -i "$WG_IF" -j "$FWD_CHAIN"
+    ipt -I INPUT   1 -j "$IN_CHAIN"
+    ipt -P INPUT DROP
 
     echo "ADMIN firewall geactiveerd"
 }
 
 down() {
-    # Verwijder alle koppelingen naar onze keten.
-    while iptables -w -C FORWARD -i "$WG_IF" -j "$CHAIN" 2>/dev/null; do
-        iptables -w -D FORWARD -i "$WG_IF" -j "$CHAIN"
+    unlink_all
+    for c in "$FWD_CHAIN" "$IN_CHAIN"; do
+        if ipt -nL "$c" >/dev/null 2>&1; then
+            ipt -F "$c"
+            ipt -X "$c"
+        fi
     done
-
-    while iptables -w -C FORWARD -o "$WG_IF" -j "$CHAIN" 2>/dev/null; do
-        iptables -w -D FORWARD -o "$WG_IF" -j "$CHAIN"
-    done
-
-    # Verwijder eventueel bestaande NAT-regels.
-    while iptables -w -t nat -C POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do
-        iptables -w -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
-    done
-
-
-    # Verwijder onze eigen keten.
-    if iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
-        iptables -w -F "$CHAIN"
-        iptables -w -X "$CHAIN"
-    fi
-
-    echo "ADMIN firewall verwijderd"
+    lock
+    echo "ADMIN firewall verwijderd (policy blijft DROP)"
 }
 
 case "${1:-}" in
-    up)
-        up
-        ;;
-    down)
-        down
-        ;;
-    *)
-        echo "Gebruik: $0 {up|down}" >&2
-        exit 1
-        ;;
+    lock) lock ;;
+    up)   up ;;
+    down) down ;;
+    *)    echo "Gebruik: $0 {lock|up|down}" >&2; exit 1 ;;
 esac

@@ -7,24 +7,63 @@ Download the github project
 First time
 - start the docker config using ```./startup-wireguard.bash``` from the root directory
 
-After startup add the following lines to the admin/user wg_confs/wg0.conf file to define the VPN_ACL firewall rules.
-
-For admin add
-[Interface]
-...
-PostUp = /config/admin-iptable.bash up
-PostDown = /config/admin-iptable.bash down
-
-For user add
-[Interface]
-...
-PostUp = /config/user-iptable.bash up
-PostDown = /config/user-iptable.bash down
-
-Stop the docker compose ```docker compose stop```
-Restart to activate the firewall rules ```./startup-wireguard.bash```
+After installing wg-host-guard.sh in /usr/local/sbin/ you could use the wg-host-guard service.
+If you installed the [wg-host-guard.service](./wg-host-guard.service) by placing it in /etc/systemd/system/wg-host-guard.service then start it by ```sudo systemctl daemon-reload && sudo systemctl enable --now wg-host-guard```.
 
 These configurations files (wg_confs/wg0.conf) are geneated based on the .env file and the docker-compose file, but contains the key values. Thats why they are not included into the github repository.
+
+Testing after startup
+
+```bash
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ./verify-wg.sh wireguard-user
+== wireguard-user
+  [OK]   wg0 bestaat
+  [OK]   ip_forward = 1
+  [OK]   FORWARD policy DROP
+  [OK]   INPUT policy DROP
+  [OK]   IPv6 FORWARD policy DROP
+  [OK]   FORWARD -i wg0 -> VPN-ACL
+  [OK]   FORWARD -o wg0 -> VPN-ACL
+  [OK]   INPUT -> VPN-IN
+  [OK]   VPN-ACL eindigt op DROP
+  [OK]   VPN-IN eindigt op DROP
+  [OK]   WireGuard-poort open in INPUT
+  [OK]   HA:8123 toegestaan
+  [OK]   NAT alleen naar HA:8123
+  [OK]   GEEN NAT voor heel LAN
+  [OK]   VPN-ACL heeft precies 2 ACCEPT-regels
+
+Alles OK
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ ./verify-wg.sh wireguard-admin
+== wireguard-admin
+  [OK]   wg0 bestaat
+  [OK]   ip_forward = 1
+  [OK]   FORWARD policy DROP
+  [OK]   INPUT policy DROP
+  [OK]   IPv6 FORWARD policy DROP
+  [OK]   FORWARD -i wg0 -> VPN-ACL
+  [OK]   FORWARD -o wg0 -> VPN-ACL
+  [OK]   INPUT -> VPN-IN
+  [OK]   VPN-ACL eindigt op DROP
+  [OK]   VPN-IN eindigt op DROP
+  [OK]   WireGuard-poort open in INPUT
+  [OK]   ADMIN -> LAN toegestaan
+  [OK]   ADMIN onderling toegestaan
+
+Alles OK
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+```
+
+
+**Logging bekijken**
+
+Logging: LOG vanuit een container-namespace verschijnt pas in het hostlog als je op de host dit zet:
+```bash
+echo 'net.netfilter.nf_log_all_netns=1' | sudo tee /etc/sysctl.d/99-nflog.conf
+sudo sysctl --system
+```
+
+Bekijk daarna de logs met sudo journalctl -k | grep -E 'USER-|ADMIN-'. Zonder deze sysctl blijven de regels werken, maar zie je alleen de counters (```iptables -L VPN-ACL -nv```).
 
 # Netwerkarchitectuur
 Ik gebruik voorlopig het volgende IP-plan.

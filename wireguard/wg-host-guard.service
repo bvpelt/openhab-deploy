@@ -1,0 +1,13 @@
+[Unit]
+Description=Host-side guard voor wireguard-user container
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/wg-host-guard.sh up
+ExecStop=/usr/local/sbin/wg-host-guard.sh down
+
+[Install]
+WantedBy=multi-user.target
