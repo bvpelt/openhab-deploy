@@ -6,12 +6,10 @@ homeassistant/.active_deployment
 wireguard/.env
 wireguard/admin/config/peer*
 wireguard/admin/config/server
-wireguard/admin/config/templates
 wireguard/admin/config/wg_confs
 wireguard/admin/config/coredns 
 
 wireguard/user/config/peer*
 wireguard/user/config/server
-wireguard/user/config/templates
 wireguard/user/config/wg_confs
 wireguard/user/config/coredns 
