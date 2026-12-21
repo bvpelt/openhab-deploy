@@ -136,3 +136,74 @@ root@wireguard-admin:/# ip -details link show lo
 root@wireguard-admin:/# 
 
 ```
+
+# Statistiek
+
+```bash
+# Compacte variant, ruwe bytes per peer:
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user wg show wg0 transfer
+RRgO0ks19MA1KyWXTzGPlxrDDmDGnTHjRUCBNJL5UC8=	0	0
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin wg show wg0 transfer
+ra51PCTtmxMGNSi34DOosptKAr2RVpPqU6JJkLNEa34=	0	0
+++JnjVw2w4S+nJPN0QgX9eElq3f8VSrMk4/X0/h0W0I=	0	0
+yTfZR57zYLU5A5XSPLy5kfWk5qeEQXgTKeKYyC7P0n0=	59224	355832
+
+# Per interface: kernel-tellers
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ip -s link show wg0
+4: wg0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+    link/none 
+    RX:  bytes packets errors dropped  missed   mcast           
+         59224     487      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+        355832     470      0       0       0       0 
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin cat /sys/class/net/wg0/statistics/rx_bytes
+59224
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin cat /sys/class/net/wg0/statistics/tx_bytes
+355832
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin ip -s link show eth0
+2: eth0@if18: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default 
+    link/ether fe:5f:f8:2a:4a:03 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+    RX:  bytes packets errors dropped  missed   mcast           
+        417309     874      0       0       0       0 
+    TX:  bytes packets errors dropped carrier collsns           
+        412687     859      0       0       0       0 
+
+# Per firewallregel: iptables-tellers        
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L VPN-ACL -nvx --line-numbers
+Chain VPN-ACL (2 references)
+num      pkts      bytes target     prot opt in     out     source               destination         
+1         640   345519 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+2           9      540 ACCEPT     all  --  wg0    *       10.13.13.0/24        192.168.2.0/24      
+3           0        0 ACCEPT     all  --  wg0    *       10.13.13.0/24        10.13.13.0/24       
+4           0        0 LOG        all  --  *      *       0.0.0.0/0            0.0.0.0/0            limit: avg 5/min burst 10 LOG flags 0 level 4 prefix "ADMIN-DROP: "
+5           0        0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L VPN-ACL -nvx --line-numbers
+Chain VPN-ACL (2 references)
+num      pkts      bytes target     prot opt in     out     source               destination         
+1           0        0 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+2           0        0 ACCEPT     tcp  --  wg0    *       10.13.14.0/24        192.168.2.34         tcp dpt:8123
+3           0        0 LOG        all  --  *      *       0.0.0.0/0            0.0.0.0/0            limit: avg 5/min burst 10 LOG flags 0 level 4 prefix "USER-DROP: "
+4           0        0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L VPN-IN  -nvx --line-numbers
+Chain VPN-IN (1 references)
+num      pkts      bytes target     prot opt in     out     source               destination         
+1       53810  4014226 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+2          24    23252 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+3           0        0 ACCEPT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:51820
+4           0        0 LOG        all  --  wg0    *       0.0.0.0/0            0.0.0.0/0            limit: avg 5/min burst 10 LOG flags 0 level 4 prefix "USER-INPUT-DROP: "
+5          62    10229 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L VPN-IN  -nvx --line-numbers
+Chain VPN-IN (1 references)
+num      pkts      bytes target     prot opt in     out     source               destination         
+1       54074  4040188 ACCEPT     all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+2         488    73020 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+3           1      176 ACCEPT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:51820
+4          91     6096 ACCEPT     udp  --  wg0    *       10.13.13.0/24        0.0.0.0/0            udp dpt:53
+5           0        0 ACCEPT     tcp  --  wg0    *       10.13.13.0/24        0.0.0.0/0            tcp dpt:53
+6           0        0 ACCEPT     icmp --  wg0    *       10.13.13.0/24        0.0.0.0/0            icmptype 8 limit: avg 5/sec burst 5
+7          10      608 LOG        all  --  wg0    *       0.0.0.0/0            0.0.0.0/0            limit: avg 5/min burst 10 LOG flags 0 level 4 prefix "ADMIN-INPUT-DROP: "
+8          26     4552 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+
+```
