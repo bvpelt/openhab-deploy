@@ -206,4 +206,69 @@ num      pkts      bytes target     prot opt in     out     source              
 bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
 
 
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-admin iptables -L 
+Chain INPUT (policy DROP)
+target     prot opt source               destination         
+VPN-IN     all  --  anywhere             anywhere            
+
+Chain FORWARD (policy DROP)
+target     prot opt source               destination         
+VPN-ACL    all  --  anywhere             anywhere            
+VPN-ACL    all  --  anywhere             anywhere            
+
+Chain OUTPUT (policy ACCEPT)
+target     prot opt source               destination         
+
+Chain VPN-ACL (2 references)
+target     prot opt source               destination         
+ACCEPT     all  --  anywhere             anywhere             ctstate RELATED,ESTABLISHED
+ACCEPT     all  --  10.13.13.0/24        192.168.2.0/24      
+ACCEPT     all  --  10.13.13.0/24        10.13.13.0/24       
+LOG        all  --  anywhere             anywhere             limit: avg 5/min burst 10 LOG level warn prefix "ADMIN-DROP: "
+DROP       all  --  anywhere             anywhere            
+
+Chain VPN-IN (1 references)
+target     prot opt source               destination         
+ACCEPT     all  --  anywhere             anywhere            
+ACCEPT     all  --  anywhere             anywhere             ctstate RELATED,ESTABLISHED
+ACCEPT     udp  --  anywhere             anywhere             udp dpt:51820
+ACCEPT     udp  --  10.13.13.0/24        anywhere             udp dpt:domain
+ACCEPT     tcp  --  10.13.13.0/24        anywhere             tcp dpt:domain
+ACCEPT     icmp --  10.13.13.0/24        anywhere             icmp echo-request limit: avg 5/sec burst 5
+LOG        all  --  anywhere             anywhere             limit: avg 5/min burst 10 LOG level warn prefix "ADMIN-INPUT-DROP: "
+DROP       all  --  anywhere             anywhere            
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ 
+
+
+
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$ docker exec wireguard-user iptables -L 
+Chain INPUT (policy DROP)
+target     prot opt source               destination         
+VPN-IN     all  --  anywhere             anywhere            
+
+Chain FORWARD (policy DROP)
+target     prot opt source               destination         
+VPN-ACL    all  --  anywhere             anywhere            
+VPN-ACL    all  --  anywhere             anywhere            
+
+Chain OUTPUT (policy ACCEPT)
+target     prot opt source               destination         
+
+Chain VPN-ACL (2 references)
+target     prot opt source               destination         
+ACCEPT     all  --  anywhere             anywhere             ctstate RELATED,ESTABLISHED
+ACCEPT     tcp  --  10.13.14.0/24        uranus               tcp dpt:8123
+LOG        all  --  anywhere             anywhere             limit: avg 5/min burst 10 LOG level warn prefix "USER-DROP: "
+DROP       all  --  anywhere             anywhere            
+
+Chain VPN-IN (1 references)
+target     prot opt source               destination         
+ACCEPT     all  --  anywhere             anywhere            
+ACCEPT     all  --  anywhere             anywhere             ctstate RELATED,ESTABLISHED
+ACCEPT     udp  --  anywhere             anywhere             udp dpt:51820
+LOG        all  --  anywhere             anywhere             limit: avg 5/min burst 10 LOG level warn prefix "USER-INPUT-DROP: "
+DROP       all  --  anywhere             anywhere            
+bvpelt@uranus:~/Develop/openhab-deploy/wireguard$
+
 ```
