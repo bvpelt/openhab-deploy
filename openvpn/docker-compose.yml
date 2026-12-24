@@ -1,0 +1,73 @@
+x-ovpn-common: &ovpn-common
+  image: openvpn-local:1
+  cap_add:
+    - NET_ADMIN
+  devices:
+    - /dev/net/tun:/dev/net/tun
+  security_opt:
+    - no-new-privileges:true
+  sysctls:
+    - net.ipv4.ip_forward=1
+  restart: unless-stopped
+
+services:
+  openvpn-admin:
+    <<: *ovpn-common
+    build: .
+    container_name: openvpn-admin
+    hostname: openvpn-admin
+    environment:
+      TZ: ${TZ}
+      OVPN_FULL: "true"
+      OVPN_HOST: ${SERVERURL}
+      OVPN_PORT: ${ADMIN_PORT}
+      OVPN_SUBNET: ${ADMIN_SUBNET}
+      OVPN_PEERS: ${ADMIN_PEERS}
+      OVPN_DNS: ${LAN_DNS}
+      OVPN_ALLOW: ${LAN_SUBNET}
+      OVPN_C2C: "true"
+    volumes:
+      - ./admin:/etc/openvpn
+    ports:
+      - "${ADMIN_PORT}:1194/udp"
+    networks:
+      ovpn_admin_net:
+        ipv4_address: ${ADMIN_DOCKER_IP}
+
+  openvpn-user:
+    <<: *ovpn-common
+    pull_policy: never
+    container_name: openvpn-user
+    hostname: openvpn-user
+    environment:
+      TZ: ${TZ}
+      OVPN_FULL: "true"
+      OVPN_HOST: ${SERVERURL}
+      OVPN_PORT: ${USER_PORT}
+      OVPN_SUBNET: ${USER_SUBNET}
+      OVPN_PEERS: ${USER_PEERS}
+      OVPN_DNS: ${USER_DNS}
+      OVPN_ALLOW: ${USER_TARGET}
+      OVPN_ALLOW_TCP: "8123"
+      OVPN_C2C: "false"
+    volumes:
+      - ./user:/etc/openvpn
+    ports:
+      - "${USER_PORT}:1194/udp"
+    networks:
+      ovpn_user_net:
+        ipv4_address: ${USER_DOCKER_IP}
+
+networks:
+  ovpn_admin_net:
+    name: openvpn_admin
+    ipam:
+      config:
+        - subnet: ${ADMIN_DOCKER_SUBNET}
+          gateway: ${ADMIN_DOCKER_GATEWAY}
+  ovpn_user_net:
+    name: openvpn_user
+    ipam:
+      config:
+        - subnet: ${USER_DOCKER_SUBNET}
+          gateway: ${USER_DOCKER_GATEWAY}

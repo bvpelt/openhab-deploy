@@ -12,3 +12,8 @@ wireguard/home/
 wireguard/kerk/
 wireguard/admin/
 wireguard/user/
+
+# Openvpn: alles met sleutels of omgevingsspecifieke waarden
+openvpn/.env    
+openvpn/admin
+openvpn/user

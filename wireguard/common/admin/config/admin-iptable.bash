@@ -1,12 +1,15 @@
 #!/bin/bash
 # Draait IN de admin-container via wg-quick (PreUp / PostUp / PostDown).
-# Beleid: admin mag het hele LAN en andere admin-peers bereiken, verder niets.
+# Beleid: admin mag het hele LAN en andere admin-peers bereiken;
+# bij TUNNEL_MODE=full ook uitgaand internet via eth+.
 set -euo pipefail
 
 WG_IF="wg0"
-VPN_SUBNET="10.13.13.0/24"
-LAN_SUBNET="192.168.2.0/24"
+RAW_VPN_SUBNET="${ADMIN_SUBNET:-10.13.13.0}"
+VPN_SUBNET="${RAW_VPN_SUBNET%/*}/24"
+LAN_SUBNET="${LAN_SUBNET:-192.168.2.0/24}"
 WG_PORT="51820"
+TUNNEL_MODE="${TUNNEL_MODE:-full}"
 
 FWD_CHAIN="VPN-ACL"
 IN_CHAIN="VPN-IN"
@@ -20,16 +23,34 @@ lock() {
     ip6t -P FORWARD DROP
 }
 
+apply_routes() {
+    ip link show "$WG_IF" >/dev/null 2>&1 || return 0
+
+    # Laat LAN-routing via de container-defaultroute (eth0/gateway) lopen.
+    # In split-modus geen default-route via wg0 achterlaten.
+    if [[ "$TUNNEL_MODE" != "full" ]]; then
+        ip route del default dev "$WG_IF" 2>/dev/null || true
+    fi
+}
+
+cleanup_routes() {
+    ip route del default dev "$WG_IF" 2>/dev/null || true
+}
+
 unlink_all() {
     while ipt -D FORWARD -i "$WG_IF" -j "$FWD_CHAIN" 2>/dev/null; do :; done
     while ipt -D FORWARD -o "$WG_IF" -j "$FWD_CHAIN" 2>/dev/null; do :; done
     while ipt -D INPUT -j "$IN_CHAIN" 2>/dev/null; do :; done
+
+    while ipt -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -o eth+ -j MASQUERADE 2>/dev/null; do :; done
     while ipt -t nat -D POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE 2>/dev/null; do :; done
+    while ipt -t nat -D POSTROUTING -s "$VPN_SUBNET" -o eth+ -j MASQUERADE 2>/dev/null; do :; done
 }
 
 up() {
     lock
     unlink_all
+    apply_routes
 
     # FORWARD-ACL
     ipt -N "$FWD_CHAIN" 2>/dev/null || true
@@ -37,6 +58,9 @@ up() {
     ipt -A "$FWD_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     ipt -A "$FWD_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j ACCEPT
     ipt -A "$FWD_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -d "$VPN_SUBNET" -j ACCEPT
+    if [[ "$TUNNEL_MODE" == "full" ]]; then
+        ipt -A "$FWD_CHAIN" -i "$WG_IF" -s "$VPN_SUBNET" -o eth+ -j ACCEPT
+    fi
     ipt -A "$FWD_CHAIN" -m limit --limit 5/min --limit-burst 10 \
         -j LOG --log-prefix "$LOG_PREFIX"
     ipt -A "$FWD_CHAIN" -j DROP
@@ -55,8 +79,11 @@ up() {
         -j LOG --log-prefix "ADMIN-INPUT-DROP: "
     ipt -A "$IN_CHAIN" -j DROP
 
-    # NAT VPN -> LAN
-    ipt -t nat -A POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -j MASQUERADE
+    # NAT
+    ipt -t nat -A POSTROUTING -s "$VPN_SUBNET" -d "$LAN_SUBNET" -o eth+ -j MASQUERADE
+    if [[ "$TUNNEL_MODE" == "full" ]]; then
+        ipt -t nat -A POSTROUTING -s "$VPN_SUBNET" -o eth+ -j MASQUERADE
+    fi
 
     # Koppelen
     ipt -I FORWARD 1 -o "$WG_IF" -j "$FWD_CHAIN"
@@ -64,11 +91,12 @@ up() {
     ipt -I INPUT   1 -j "$IN_CHAIN"
     ipt -P INPUT DROP
 
-    echo "ADMIN firewall geactiveerd"
+    echo "ADMIN firewall geactiveerd (modus: $TUNNEL_MODE, subnet: $VPN_SUBNET)"
 }
 
 down() {
     unlink_all
+    cleanup_routes
     for c in "$FWD_CHAIN" "$IN_CHAIN"; do
         if ipt -nL "$c" >/dev/null 2>&1; then
             ipt -F "$c"

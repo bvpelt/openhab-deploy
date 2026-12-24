@@ -1,33 +1,37 @@
 #!/usr/bin/env bash
-# Beheer van de WireGuard docker-compose omgeving met twee profielen (home, kerk).
+# Beheer van de WireGuard docker-compose omgeving met twee profielen (home, kerk)
+# en schakelbare tunnelmodus (full, split) met behoud van sleutels.
 #
 # Gebruik:
-#   ./wg-deploy.sh start <home|kerk>
-#   ./wg-deploy.sh stop
-#   ./wg-deploy.sh status
+#   ./wg-deploy.bash start <home|kerk> [full|split]
+#   ./wg-deploy.bash stop
+#   ./wg-deploy.bash status
 
 set -euo pipefail
 
 BASE_DIR="${BASE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
 PROFILES=(home kerk)
+MODES=(full split)
 SERVICES=(admin user)
 CONTAINERS=(wireguard-admin wireguard-user)
 COMMON_DIR="common"
 MARKER=".active_profile"
+MODE_MARKER=".active_mode"
 
 # Bestanden die uit common/ komen en dus nooit naar het profiel terug gekopieerd worden
 EXCL=(--exclude='/config/templates/' --exclude='/config/*-iptable.bash')
 
 usage() {
     cat <<EOF
-Gebruik: $(basename "$0") <optie> [profiel]
+Gebruik: $(basename "$0") <optie> [profiel] [modus]
 
 Opties:
-  start <profiel>   Activeer een profiel en start de containers
-                    Profielen: ${PROFILES[*]}
-  stop              Stop de containers en bewaar de configuratie in het profiel
-  status            Toon het actieve profiel en de status van de containers
+  start <profiel> [modus]   Activeer een profiel en start de containers
+                            Profielen: ${PROFILES[*]}
+                            Modi:      ${MODES[*]} (standaard: uit .env_<profiel> of full)
+  stop                      Stop de containers en bewaar de configuratie in het profiel
+  status                    Toon het actieve profiel, de tunnelmodus en containerstatus
 
 Configuratie: $BASE_DIR
 EOF
@@ -41,8 +45,18 @@ is_profile() {
     return 1
 }
 
+is_mode() {
+    local m
+    for m in "${MODES[@]}"; do [[ "$m" == "$1" ]] && return 0; done
+    return 1
+}
+
 active_profile() {
     [[ -f "$MARKER" ]] && cat "$MARKER" || true
+}
+
+active_mode() {
+    [[ -f "$MODE_MARKER" ]] && cat "$MODE_MARKER" || true
 }
 
 check_docker() {
@@ -61,13 +75,11 @@ load_env() {
     set +a
 }
 
-# rsync_service <bron> <doel> [extra rsync-opties]
 rsync_service() {
     local src="$1" dst="$2"; shift 2
     sudo rsync -a --delete "${EXCL[@]}" "$@" "$src/" "$dst/"
 }
 
-# Profiel -> werkmappen, daarna de gedeelde bestanden uit common/ eroverheen
 restore_profile() {
     local profile="$1" s
     for s in "${SERVICES[@]}"; do
@@ -77,7 +89,6 @@ restore_profile() {
     refresh_common
 }
 
-# Gedeelde bestanden (templates en iptables-scripts) altijd vers uit common/
 refresh_common() {
     local s
     for s in "${SERVICES[@]}"; do
@@ -93,7 +104,6 @@ refresh_common() {
     sudo chmod 700 admin/config user/config
 }
 
-# Werkmappen -> profiel, controleren en daarna de werkmappen opruimen
 persist_profile() {
     local profile="$1" s diffs
     sudo mkdir -p "$profile"
@@ -104,7 +114,6 @@ persist_profile() {
     done
     sudo chmod 700 "$profile"
 
-    # Verifieer met een checksum-vergelijking voordat er iets verwijderd wordt
     for s in "${SERVICES[@]}"; do
         [[ -d "$s" ]] || continue
         diffs="$(sudo rsync -anci --delete "${EXCL[@]}" "$s/" "$profile/$s/" | grep -v '^\.d' || true)"
@@ -117,10 +126,31 @@ persist_profile() {
     sudo rm -rf "${SERVICES[@]}"
 }
 
+# Werk AllowedIPs in bestaande peer-*.conf bij zonder sleutels te wijzigen
+sync_peer_allowed_ips() {
+    local svc="${1:-}"
+    local allowed_ips="${2:-}"
+    [[ -n "$svc" ]] || die "sync_peer_allowed_ips: service ontbreekt"
+    [[ -n "$allowed_ips" ]] || die "sync_peer_allowed_ips: allowed_ips ontbreekt"
+
+    local conf_dir="$BASE_DIR/$svc/config"
+    local f
+    [[ -d "$conf_dir" ]] || return 0
+
+    while IFS= read -r -d '' f; do
+        if grep -q '^AllowedIPs[[:space:]]*=' "$f"; then
+            sudo sed -i "s|^AllowedIPs[[:space:]]*=.*|AllowedIPs = ${allowed_ips}|" "$f"
+        fi
+    done < <(sudo find "$conf_dir" -maxdepth 3 -type f -name '*.conf' ! -name 'wg0.conf' -print0 2>/dev/null || true)
+}
+
 do_start() {
-    local profile="${1:-}"
+    local profile="${1:-}" mode_arg="${2:-}"
     [[ -n "$profile" ]] || { usage; exit 1; }
     is_profile "$profile" || { echo "ERROR: onbekend profiel '$profile'" >&2; usage; exit 1; }
+    if [[ -n "$mode_arg" ]]; then
+        is_mode "$mode_arg" || { echo "ERROR: onbekende modus '$mode_arg'" >&2; usage; exit 1; }
+    fi
 
     echo "=================================="
     echo " WireGuard Docker: start ($profile)"
@@ -128,7 +158,9 @@ do_start() {
 
     check_docker
     check_rsync
-    [[ -f ".env_$profile" ]] || die ".env_$profile ontbreekt"
+
+    source "$BASE_DIR/wg-init.bash"
+    init_profile "$profile"
 
     local current resume=0
     current="$(active_profile)"
@@ -137,12 +169,11 @@ do_start() {
             die "Profiel '$current' is nog actief. Voer eerst uit: $(basename "$0") stop"
         fi
         resume=1
-        echo "Profiel '$profile' is al actief, werkmappen blijven ongewijzigd."
+        echo "Profiel '$profile' is al actief, werkmappen en sleutels blijven ongewijzigd."
     elif [[ -e admin || -e user ]]; then
-        die "admin/ of user/ bestaat zonder actief profiel. Verplaats ze eerst naar $profile/ (zie migratie) om dataverlies te voorkomen."
+        die "admin/ of user/ bestaat zonder actief profiel. Verplaats ze eerst naar $profile/ om dataverlies te voorkomen."
     fi
 
-    # Systeemvoorbereiding: WireGuard zit in de host-kernel (SYS_MODULE is verwijderd)
     sudo modprobe wireguard || die "WireGuard kernelmodule niet beschikbaar"
     sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
     sudo tee /etc/sysctl.d/99-wireguard.conf >/dev/null <<EOF
@@ -150,23 +181,42 @@ net.ipv4.ip_forward=1
 EOF
     sudo sysctl --system >/dev/null
 
-    # Profielconfiguratie activeren
     cp -f ".env_$profile" .env
     chmod 600 .env
     load_env
+
+    local mode
+    mode="${mode_arg:-$(active_mode)}"
+    mode="${mode:-${TUNNEL_MODE_DEFAULT:-full}}"
+    is_mode "$mode" || die "Ongeldige tunnelmodus '$mode'"
+
+   
+    ADMIN_ALLOWED_IPS="$(resolve_allowed_ips admin "$mode")"
+    USER_ALLOWED_IPS="$(resolve_allowed_ips user "$mode")"
+    export TUNNEL_MODE="$mode"
+    export ADMIN_ALLOWED_IPS
+    export USER_ALLOWED_IPS
 
     if [[ "$resume" -eq 1 ]]; then
         refresh_common
     else
         restore_profile "$profile"
-        echo "$profile" > "$MARKER"     # marker vóór de start, zodat een crash herstelbaar is
+        echo "$profile" > "$MARKER"
     fi
+    echo "$mode" > "$MODE_MARKER"
+
+    sync_peer_allowed_ips admin "$ADMIN_ALLOWED_IPS"
+    sync_peer_allowed_ips user "$USER_ALLOWED_IPS"
 
     docker compose pull || echo "waarschuwing: pull mislukt, bestaande images worden gebruikt"
     docker compose up -d
 
+    verify_start
+
     echo
-    echo "WireGuard containers gestart (profiel: $profile, server: ${SERVERURL:-onbekend})."
+    echo "WireGuard containers gestart (profiel: $profile, modus: $mode, server: ${SERVERURL:-onbekend})."
+    echo "  admin AllowedIPs: $ADMIN_ALLOWED_IPS"
+    echo "  user  AllowedIPs: $USER_ALLOWED_IPS"
     echo
     docker compose ps
     echo
@@ -200,15 +250,15 @@ do_stop() {
     [[ -f .env ]] || cp -f ".env_$profile" .env
     load_env
 
-    docker compose down
+    docker compose stop || echo "waarschuwing: stop mislukt, containers blijven bestaan"
 
     echo "Configuratie bewaren in $profile/ ..."
     persist_profile "$profile"
 
-    rm -f .env "$MARKER"
+    rm -f .env "$MARKER" "$MODE_MARKER"
 
     echo
-    echo "WireGuard containers gestopt, configuratie bewaard in $BASE_DIR/$profile"
+    echo "WireGuard containers gestopt, configuratie (inclusief sleutels) bewaard in $BASE_DIR/$profile"
 }
 
 do_status() {
@@ -218,8 +268,9 @@ do_status() {
 
     check_docker
 
-    local profile
+    local profile mode
     profile="$(active_profile)"
+    mode="$(active_mode)"
     if [[ -z "$profile" ]]; then
         echo "Actief profiel: geen"
         echo "Beschikbare profielen: ${PROFILES[*]}"
@@ -233,7 +284,7 @@ do_status() {
     fi
 
     [[ -f .env ]] && load_env
-    echo "Actief profiel: $profile (server: ${SERVERURL:-onbekend})"
+    echo "Actief profiel: $profile | Tunnelmodus: ${mode:-onbekend} (server: ${SERVERURL:-onbekend})"
     echo
     docker compose ps || true
 
@@ -265,7 +316,7 @@ esac
 cd "$BASE_DIR"
 
 case "$1" in
-    start)  do_start "${2:-}" ;;
+    start)  do_start "${2:-}" "${3:-}" ;;
     stop)   do_stop ;;
     status) do_status ;;
 esac
